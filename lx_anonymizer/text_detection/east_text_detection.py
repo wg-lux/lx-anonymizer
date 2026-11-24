@@ -16,6 +16,7 @@ import certifi
 import cv2
 import numpy as np
 from lx_dtypes.models.contracts.text_detection import EastDetectionConfidenceCore
+from PIL import Image
 
 from lx_anonymizer.region_processing.box_operations import extend_boxes_if_needed
 from lx_anonymizer.runtime_types import Box, Cv2DnnModule
@@ -338,7 +339,7 @@ def sort_detections(
 
 
 def east_text_detection(
-    image_path: str | Path,
+    image_path: str | Path | Image.Image,
     east_path: str | Path | None = None,
     min_confidence: float = 0.6,
     width: int = 320,
@@ -349,7 +350,11 @@ def east_text_detection(
     if not (0.0 <= min_confidence <= 1.0):
         raise ValueError("min_confidence must be between 0.0 and 1.0")
 
-    validated_image_path = validate_image_path(image_path)
+    image_source = (
+        image_path
+        if isinstance(image_path, Image.Image)
+        else validate_image_path(image_path)
+    )
     east_model_path = _ensure_east_model(east_path)
 
     logger.debug(
@@ -358,7 +363,7 @@ def east_text_detection(
         east_model_path.stat().st_size,
     )
 
-    orig = load_image_into_np(str(validated_image_path))
+    orig = load_image_into_np(image_source)
 
     orig_h, orig_w = orig.shape[:2]
     new_w, new_h = width, height

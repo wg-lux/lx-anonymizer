@@ -3,15 +3,21 @@ from __future__ import annotations
 from collections.abc import Sequence
 from pathlib import Path
 from typing import cast
+from unittest.mock import patch
 
 import fitz  # type: ignore[import-untyped, reportMissingTypeStubs]  # PyMuPDF
+import numpy as np
 import pytest
 from PIL import Image
 
-from lx_anonymizer.anonymization.anonymizer import Anonymizer
+from lx_anonymizer.anonymization.anonymizer import (
+    Anonymizer,
+    _east_text_detection_on_pil_image,  # pyright: ignore[reportPrivateUsage]
+)
 from lx_anonymizer.ocr.tessdata import get_tessdata_path
 from lx_anonymizer.report_contracts import AnonymizationArtifactError
 from lx_anonymizer.runtime_types import Box as Box
+from lx_anonymizer.text_detection.east_text_detection import east_text_detection
 
 TextWithBox = dict[str, str | Box]
 
@@ -76,13 +82,13 @@ def _pdf_text_region(
 
 
 def _east_one_box(
-    _image: Image.Image, _min_confidence: float, _width: int, _height: int
+    _image: Image.Image, min_confidence: float, width: int, height: int
 ) -> tuple[list[Box], str]:
     return ([(1, 2, 3, 4)], "[]")
 
 
 def _east_no_boxes(
-    _image: Image.Image, _min_confidence: float, _width: int, _height: int
+    _image: Image.Image, min_confidence: float, width: int, height: int
 ) -> tuple[list[Box], str]:
     return ([], "[]")
 
@@ -342,6 +348,106 @@ def test_create_anonymized_pdf_from_rois_removes_text_in_redacted_region(
     # text should no longer be extractable from the redacted output.
     assert "Max Mustermann" not in text
     assert "Patient:" not in text
+
+
+@pytest.mark.parametrize("rotation", [0, 90, 180, 270])
+@pytest.mark.parametrize("crop", [False, True])
+@pytest.mark.parametrize("target_y", [50, 250])
+def test_pdf_redaction_matches_rendered_coordinates(
+    anonymizer: Anonymizer,
+    tmp_path: Path,
+    rotation: int,
+    crop: bool,
+    target_y: int,
+) -> None:
+    source, output = tmp_path / "source.pdf", tmp_path / "output.pdf"
+    doc = fitz.open()
+    page = doc.new_page(width=300, height=300)
+    page.insert_text((50, target_y), "REMOVE_IDENTIFIER", fontsize=12)  # pyright: ignore[reportUnknownMemberType]
+    page.insert_text((50, 300 - target_y), "KEEP_CONTENT", fontsize=12)  # pyright: ignore[reportUnknownMemberType]
+    offset = 20 if crop else 0
+    if crop:
+        page.set_cropbox(fitz.Rect(20, 20, 280, 280))  # pyright: ignore[reportUnknownMemberType]
+    page.set_rotation(rotation)  # pyright: ignore[reportUnknownMemberType]
+    # Detection boxes refer to rendered, rotated pixels, not PDF text coordinates.
+    region = fitz.Rect(
+        40 - offset, target_y - 15 - offset, 230 - offset, target_y + 5 - offset
+    )
+    rendered = cast(Sequence[float], region * page.rotation_matrix)
+    roi: Box = (int(rendered[0]), int(rendered[1]), int(rendered[2]), int(rendered[3]))
+    doc.save(source)  # pyright: ignore[reportUnknownMemberType]
+    doc.close()
+    original = source.read_bytes()
+
+    anonymizer.create_anonymized_pdf_from_rois(str(source), {0: [roi]}, str(output))
+
+    with fitz.open(output) as result:
+        assert result[0].rotation == rotation  # pyright: ignore[reportUnknownMemberType]
+        text = cast(str, result[0].get_text())  # pyright: ignore[reportUnknownMemberType]
+        assert "REMOVE_IDENTIFIER" not in text
+        assert "KEEP_CONTENT" in text
+        pixels = result[0].get_pixmap()  # pyright: ignore[reportUnknownMemberType]
+        x, y = (roi[0] + roi[2]) // 2, (roi[1] + roi[3]) // 2
+        assert pixels.pixel(x, y) == (0, 0, 0)  # pyright: ignore[reportUnknownMemberType]
+    assert source.read_bytes() == original
+
+
+@pytest.mark.parametrize("fails", [False, True])
+def test_pdf_east_adapter_keeps_unredacted_page_in_memory(
+    monkeypatch: pytest.MonkeyPatch,
+    fails: bool,
+) -> None:
+    image = Image.new("RGB", (50, 40), "white")
+
+    def forbid_save(*_args: object, **_kwargs: object) -> None:
+        raise AssertionError("Unredacted page must not be written to disk")
+
+    def detect(
+        source: Image.Image,
+        *,
+        min_confidence: float,
+        width: int,
+        height: int,
+    ) -> tuple[list[Box], str]:
+        assert source is image
+        assert (min_confidence, width, height) == (0.5, 640, 640)
+        if fails:
+            raise RuntimeError("detector unavailable")
+        return [(1, 2, 3, 4)], "[]"
+
+    monkeypatch.setattr(Image.Image, "save", forbid_save)
+    monkeypatch.setattr(
+        "lx_anonymizer.anonymization.anonymizer.east_text_detection", detect
+    )
+    if fails:
+        with pytest.raises(RuntimeError, match="detector unavailable"):
+            _east_text_detection_on_pil_image(image, 0.5, 640, 640)
+    else:
+        assert _east_text_detection_on_pil_image(image, 0.5, 640, 640) == (
+            [(1, 2, 3, 4)],
+            "[]",
+        )
+
+
+@pytest.mark.parametrize("mode", ["RGB", "RGBA", "L"])
+def test_east_accepts_page_images_without_files(mode: str) -> None:
+    image = Image.new(mode, (40, 30), "white")
+    original = image.tobytes()
+    detector_module = "lx_anonymizer.text_detection.east_text_detection"
+    with (
+        patch(f"{detector_module}._ensure_east_model", return_value=Path(__file__)),
+        patch(f"{detector_module}.cv2_dnn.readNet") as read_net,
+        patch.object(
+            Image.Image, "save", side_effect=AssertionError("unexpected image file")
+        ),
+    ):
+        read_net.return_value.forward.return_value = (
+            np.zeros((1, 1, 1, 1), dtype=np.float32),
+            np.zeros((1, 5, 1, 1), dtype=np.float32),
+        )
+        assert east_text_detection(image) == ([], "[]")
+        read_net.return_value.setInput.assert_called_once()
+    assert image.tobytes() == original
 
 
 def test_create_anonymized_pdf_from_rois_only_redacts_target_page(

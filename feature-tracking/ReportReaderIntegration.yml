@@ -21,6 +21,33 @@ invariants:
   - Invalid input, contract mismatch, extraction failure, and artifact-integrity failure raise loudly without exposing partial output as success.
   - Employee name lists are optional caller-provided inputs; report-reader settings contain no hardcoded name lists or default name source.
 definition_of_done:
+  - id: pdf_redaction_coordinates_and_memory
+    category: security
+    title: PDF redactions match rendered regions without plaintext page staging
+    acceptance:
+      - Top and bottom identifiers are removed from extracted text and rendered pixels without changing unrelated content.
+      - Page rotations of 0, 90, 180 and 270 degrees and cropped pages preserve the rendered-region mapping.
+      - EAST receives report pages in memory; neither success nor detector failure writes a plaintext temporary page.
+      - Input documents remain unchanged.
+    required: true
+    verification:
+      kind: command
+      command: [.devenv/state/venv/bin/python, -m, pytest, tests/test_anonymizer.py, -q]
+      timeout_seconds: 600
+    assessment:
+      status: in_progress
+      assessed_by: codex-flow-fix-anonymizer
+      evidence:
+        - kind: command
+          reference: .devenv/state/venv/bin/pyright
+          note: 2026-11-24 full check passed with zero errors and twelve existing warnings; changed-file check had zero errors and warnings.
+        - kind: command
+          reference: .devenv/state/venv/bin/pytest tests/test_anonymizer.py tests/test_report_log_privacy.py tests/test_report_reader_contract.py tests/test_pipeline_optional_detectors.py -q --tb=short -o log_cli=false
+          note: 74 tests passed, including sixteen real-PDF rotation/crop/location cases, extracted-text and rendered-pixel checks, immutable sources and in-memory EAST processing.
+        - kind: command
+          reference: .devenv/state/venv/bin/python scripts/lint_structure.py
+          note: Structure validation and git diff --check passed.
+      note: Local source verification after explicit repository-local uv sync; packaged host integration and deployment remain unverified.
   - id: content_free_anonymizer_logs
     category: security
     title: Anonymizer diagnostics never disclose document content
