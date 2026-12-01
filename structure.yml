@@ -72,7 +72,7 @@ files:
 - path: .github/workflows
   purpose: CI and release pipelines
 - path: typings
-  purpose: Third-party typing boundaries
+  purpose: Third-party typing boundaries, including optional OCR and model backends
 - path: pyproject.toml
   purpose: Dependencies, commands and build configuration
 - path: Cargo.toml

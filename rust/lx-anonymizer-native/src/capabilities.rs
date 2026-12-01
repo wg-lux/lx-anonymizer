@@ -13,6 +13,7 @@
 //! contract into `legacy_contracts` if deployed settings may still name it.
 
 use pyo3::prelude::*;
+#[cfg(feature = "stub-gen")]
 use pyo3_stub_gen::derive::gen_stub_pyfunction;
 
 use crate::{
@@ -51,14 +52,14 @@ fn all_capabilities() -> impl Iterator<Item = &'static NativeCapability> {
 }
 
 /// Version of the extension's Python calling conventions.
-#[gen_stub_pyfunction]
+#[cfg_attr(feature = "stub-gen", gen_stub_pyfunction)]
 #[pyfunction]
 pub fn native_abi_version() -> u32 {
     NATIVE_ABI_VERSION
 }
 
 /// Every contract name this build satisfies: current and legacy.
-#[gen_stub_pyfunction]
+#[cfg_attr(feature = "stub-gen", gen_stub_pyfunction)]
 #[pyfunction]
 pub fn native_capabilities() -> Vec<&'static str> {
     all_capabilities()
@@ -70,7 +71,7 @@ pub fn native_capabilities() -> Vec<&'static str> {
 
 /// `(name, contract_version, implementation_version)` per capability family,
 /// in endoreg-db's `native_capabilities()` format.
-#[gen_stub_pyfunction]
+#[cfg_attr(feature = "stub-gen", gen_stub_pyfunction)]
 #[pyfunction]
 pub fn native_capability_contracts() -> Vec<(&'static str, &'static str, &'static str)> {
     all_capabilities()

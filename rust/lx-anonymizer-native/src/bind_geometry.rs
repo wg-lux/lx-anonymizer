@@ -8,6 +8,7 @@
 use lx_geometry::{ColorImageView, GeometryError, PixelBox};
 use numpy::{PyArrayDyn, PyArrayMethods, PyUntypedArray, PyUntypedArrayMethods};
 use pyo3::prelude::*;
+#[cfg(feature = "stub-gen")]
 use pyo3_stub_gen::derive::gen_stub_pyfunction;
 
 use crate::capabilities::NativeCapability;
@@ -98,35 +99,35 @@ fn with_color_view<R>(
 // ------------------------------------------------------------------ OCR text
 
 /// NFC-compose and clean OCR text (see `lx_geometry::normalize_ocr_text`).
-#[gen_stub_pyfunction]
+#[cfg_attr(feature = "stub-gen", gen_stub_pyfunction)]
 #[pyfunction]
 fn normalize_ocr_text(text: &str) -> NativeResult<String> {
     Ok(lx_geometry::normalize_ocr_text(text)?)
 }
 
 /// True when `text` looks like OCR noise; structured overlays never are.
-#[gen_stub_pyfunction]
+#[cfg_attr(feature = "stub-gen", gen_stub_pyfunction)]
 #[pyfunction]
 fn is_gibberish(text: &str) -> NativeResult<bool> {
     Ok(lx_geometry::is_gibberish(text)?)
 }
 
 /// Gibberish score in [0, 1]; higher is worse.
-#[gen_stub_pyfunction]
+#[cfg_attr(feature = "stub-gen", gen_stub_pyfunction)]
 #[pyfunction]
 fn gibberish_score(text: &str) -> NativeResult<f64> {
     Ok(lx_geometry::gibberish_score(text)?)
 }
 
 /// True for times, compact codes, ratios and standalone 4+ digit numbers.
-#[gen_stub_pyfunction]
+#[cfg_attr(feature = "stub-gen", gen_stub_pyfunction)]
 #[pyfunction]
 fn looks_structured_overlay_text(text: &str) -> NativeResult<bool> {
     Ok(lx_geometry::looks_structured_overlay_text(text)?)
 }
 
 /// Sort key `(is_empty, is_gibberish, score, -conf, -len)`; smaller is better.
-#[gen_stub_pyfunction]
+#[cfg_attr(feature = "stub-gen", gen_stub_pyfunction)]
 #[pyfunction]
 fn candidate_rank(text: &str, conf: f64) -> NativeResult<(u8, u8, f64, f64, i64)> {
     Ok(lx_geometry::candidate_rank(text, conf)?)
@@ -135,7 +136,7 @@ fn candidate_rank(text: &str, conf: f64) -> NativeResult<(u8, u8, f64, f64, i64)
 // ------------------------------------------------------------ fuzzy matching
 
 /// Best Jaro-Winkler candidate `(match or None, ratio)`; ties keep the first.
-#[gen_stub_pyfunction]
+#[cfg_attr(feature = "stub-gen", gen_stub_pyfunction)]
 #[pyfunction]
 fn fuzzy_match_best(
     py: Python<'_>,
@@ -151,7 +152,7 @@ fn fuzzy_match_best(
 // ------------------------------------------------------------- box geometry
 
 /// Keep OCR results whose stripped text has at least `min_text_len` chars.
-#[gen_stub_pyfunction]
+#[cfg_attr(feature = "stub-gen", gen_stub_pyfunction)]
 #[pyfunction]
 fn filter_empty_boxes_native(
     ocr_results: Vec<OcrTuple>,
@@ -162,7 +163,7 @@ fn filter_empty_boxes_native(
 }
 
 /// Merge horizontally adjacent boxes on the same line.
-#[gen_stub_pyfunction]
+#[cfg_attr(feature = "stub-gen", gen_stub_pyfunction)]
 #[pyfunction]
 fn combine_boxes_native(
     text_with_boxes: Vec<OcrTuple>,
@@ -173,7 +174,7 @@ fn combine_boxes_native(
 }
 
 /// True when both top-left corners lie within 10 px on each axis.
-#[gen_stub_pyfunction]
+#[cfg_attr(feature = "stub-gen", gen_stub_pyfunction)]
 #[pyfunction]
 fn close_to_box_native(name_box: BoxTuple, phrase_box: BoxTuple) -> NativeResult<bool> {
     Ok(lx_geometry::close_to_box(
@@ -183,14 +184,14 @@ fn close_to_box_native(name_box: BoxTuple, phrase_box: BoxTuple) -> NativeResult
 }
 
 /// `(x, y, w, h)` to `(x1, y1, x2, y2)`.
-#[gen_stub_pyfunction]
+#[cfg_attr(feature = "stub-gen", gen_stub_pyfunction)]
 #[pyfunction]
 fn make_box_from_device_list_native(x: i32, y: i32, w: i32, h: i32) -> NativeResult<BoxTuple> {
     Ok(lx_geometry::make_box_from_device_list(x, y, w, h)?.as_tuple())
 }
 
 /// First same-line box far enough right of `phrase_box`, or a new one.
-#[gen_stub_pyfunction]
+#[cfg_attr(feature = "stub-gen", gen_stub_pyfunction)]
 #[pyfunction]
 fn find_or_create_close_box_native(
     phrase_box: BoxTuple,
@@ -211,7 +212,7 @@ fn find_or_create_close_box_native(
 }
 
 /// Grow a box by `expansion` px per side, clamped to the image.
-#[gen_stub_pyfunction]
+#[cfg_attr(feature = "stub-gen", gen_stub_pyfunction)]
 #[pyfunction]
 fn expand_roi(
     start_x: i32,

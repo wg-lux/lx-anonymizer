@@ -42,6 +42,19 @@ definition_of_done:
         - kind: command
           reference: Ruff check on changed Python modules and new tests; bash -n scripts/provision_ollama_gemma4.sh
           note: Passed.
+  - id: lean_package_build
+    category: operations
+    title: Native develop builds and lean processing installs are reproducible
+    acceptance:
+      - Cargo workspace members declare the crates they import and build from a locked source distribution.
+      - Stub generation is opt-in and preserves the committed Python interface.
+      - Model execution, detector training, and Zig tooling use explicit extras.
+      - A base install opens the image, report, and frame entry points without PyTorch or the GUI OpenCV wheel.
+    required: true
+    verification:
+      kind: command
+      command: [maturin, develop, --uv, --locked]
+      timeout_seconds: 600
 limitations:
   - Linux remains the declared supported package platform; other layouts have simulated regression coverage only.
   - Doctor does not establish model integrity, native codec support, GPU compatibility or clinical inference quality.

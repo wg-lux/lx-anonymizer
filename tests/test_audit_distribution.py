@@ -99,7 +99,7 @@ class FrameCleanerVideoMixin:
 
 
 @pytest.mark.parametrize(
-    "requirement", ["tesserocr>=2.9.1", "rapidocr>=3.8.1", "ultralytics>=8.4.47"]
+    "requirement", ["tesserocr>=2.9.1", "pytesseract>=0.3.13"]
 )
 def test_distribution_audit_allows_baseline_capabilities(
     tmp_path: Path, requirement: str
@@ -132,6 +132,9 @@ class FrameCleaner:
         "pre-commit",
         "types-requests",
         "onnxruntime",
+        "rapidocr",
+        "torch",
+        "ultralytics",
         "protobuf",
         "puccinialin",
     ],

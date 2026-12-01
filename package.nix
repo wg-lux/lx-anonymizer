@@ -66,7 +66,6 @@ let
     pydantic-settings
     rapidfuzz
     requests
-    tenacity
     types-requests
   ] ++ [
     gender-guesser
@@ -84,19 +83,18 @@ let
 
   llmDeps = with py; [
     py.ollama
-    tiktoken
   ];
 
   ocrDeps = with py; [
     pytesseract
     tesserocr
     torch
-    torchaudio
     torchvision
     transformers
   ];
 
   nluDeps = with py; [
+    click
     pyspellchecker
     spacy
   ];

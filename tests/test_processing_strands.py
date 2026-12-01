@@ -1,11 +1,13 @@
 from __future__ import annotations
 
+import sys
 from collections.abc import Generator
 from contextlib import contextmanager
 from fractions import Fraction
 from pathlib import Path
+from types import ModuleType, SimpleNamespace
 from typing import cast
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import pytest
 from lx_dtypes.models.contracts.image_processing import ImageProcessingResultPayload
@@ -15,6 +17,7 @@ from PIL import Image
 from pydantic import ValidationError
 
 from lx_anonymizer.frame_cleaner import FrameCleaner
+from lx_anonymizer.hardware.gpu_management import clear_gpu_memory
 from lx_anonymizer.main_with_reassembly import ImageAnonymizer
 from lx_anonymizer.processing_contracts import (
     ImageAnonymizationRequest,
@@ -23,6 +26,26 @@ from lx_anonymizer.processing_contracts import (
 from lx_anonymizer.report_contracts import ReportAnonymizationRequest
 from lx_anonymizer.report_reader import ReportReader
 from lx_anonymizer.text_detection.phi_region_detector import PhiRegionDetector
+
+
+def test_clear_gpu_memory_leaves_torch_unloaded(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delitem(sys.modules, "torch", raising=False)
+    clear_gpu_memory()
+    assert "torch" not in sys.modules
+
+
+@pytest.mark.parametrize("cuda_available", [True, False])
+def test_clear_gpu_memory_uses_loaded_torch(
+    monkeypatch: pytest.MonkeyPatch, cuda_available: bool
+) -> None:
+    torch = ModuleType("torch")
+    empty_cache = Mock()
+    setattr(torch, "cuda", SimpleNamespace(is_available=lambda: cuda_available, empty_cache=empty_cache))
+    monkeypatch.setitem(sys.modules, "torch", torch)
+
+    clear_gpu_memory()
+
+    assert empty_cache.call_count == int(cuda_available)
 
 
 class _FixedDetector:

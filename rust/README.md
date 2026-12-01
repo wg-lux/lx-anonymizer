@@ -24,7 +24,7 @@ fallback, and capability probing with `getattr` or `hasattr` is not allowed.
 | `src/errors.rs` | `ErrorKind`, `NativeError`, `NativeResult`, `IntoPyResult`, Python exception classes. |
 | `src/capabilities.rs` | `NativeCapability`, `ALL_CAPABILITIES`, `native_capabilities()`, `native_capability_contracts()`, `native_abi_version()`. |
 | `src/stubs.rs` | `stub_info()` gatherer, the `native_stub!` macro and `stub_type()`. |
-| `src/bin/stub_gen.rs` | Writes `lx_anonymizer/_lx_anonymizer_native.pyi`. Never shipped in the wheel. |
+| `src/bin/stub_gen.rs` | Writes `lx_anonymizer/_lx_anonymizer_native.pyi`. Available with the `stub-gen` Cargo feature. |
 | `src/bind_<domain>.rs` | One per domain: `CAPABILITIES`, `register()`, `impl From<CrateError> for NativeError`, and the `#[pyfunction]`s. |
 
 ## Adding a binding (do this in your own `bind_<domain>.rs`)
@@ -128,7 +128,7 @@ fallback, and capability probing with `getattr` or `hasattr` is not allowed.
    Never remove a legacy name without coordinating through endoreg-db's
    `feature-tracking/VideoStorageNormalization.yml`.
 
-7. **Regenerate and commit the stub**: `cargo run --bin stub_gen`. The `.pyi`
+7. **Regenerate and commit the stub**: `cargo run --features stub-gen --bin stub_gen`. The `.pyi`
    is excluded from Ruff formatting so the drift check stays exact.
 
 8. **Keep the GIL rule.** Use `py.allow_threads` only for pure work over owned
@@ -167,7 +167,7 @@ cargo fmt --all --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 uv sync --extra dev                       # rebuilds the extension into the venv
-cargo run --bin stub_gen && git diff --exit-code lx_anonymizer/_lx_anonymizer_native.pyi
+cargo run --features stub-gen --bin stub_gen && git diff --exit-code lx_anonymizer/_lx_anonymizer_native.pyi
 .venv/bin/pyright                         # or .devenv/state/venv/bin/pyright
 uv run pytest -q tests/test_ocr_text_native.py tests/test_native_box_operations.py
 python scripts/lint_structure.py

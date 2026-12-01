@@ -19,6 +19,7 @@ path = "rust/lx-anonymizer-native/src/lib.rs"
 [[bin]]
 name = "stub_gen"
 path = "rust/lx-anonymizer-native/src/bin/stub_gen.rs"
+required-features = ["stub-gen"]
 
 [workspace]
 members = [".", "rust/crates/*"]
@@ -29,6 +30,7 @@ resolver = "3"
 # builds must not link libpython; `cargo test` and stub_gen embed Python and
 # need the default libpython linkage.
 extension-module = ["pyo3/extension-module"]
+stub-gen = ["dep:pyo3-stub-gen"]
 
 [dependencies]
 # Domain crates (pure Rust, unit-tested with `cargo test -p <crate>`)
@@ -40,7 +42,7 @@ lx-dicom-text = { path = "rust/crates/lx-dicom-text" }
 pyo3 = { version = "0.22", features = ["abi3-py312", "multiple-pymethods"] }
 numpy = "0.22"
 # Typed .pyi generation (see rust/README.md)
-pyo3-stub-gen = { version = "0.6", default-features = false }
+pyo3-stub-gen = { version = "0.6", default-features = false, optional = true }
 
 [lints]
 workspace = true

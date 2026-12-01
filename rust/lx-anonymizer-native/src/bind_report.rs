@@ -4,6 +4,7 @@ use pyo3::{
     class::gc::{PyTraverseError, PyVisit},
     prelude::*,
 };
+#[cfg(feature = "stub-gen")]
 use pyo3_stub_gen::derive::{gen_stub_pyclass, gen_stub_pyfunction};
 
 use crate::{
@@ -20,7 +21,7 @@ pub const CAPABILITIES: &[NativeCapability] = &[NativeCapability {
 contract!(ExtractionEvidence, "lx_dtypes.models.contracts.report_anonymization" => "ReportExtractionEvidence");
 
 /// Collected metadata and evidence for one report. GC can clear the references.
-#[gen_stub_pyclass]
+#[cfg_attr(feature = "stub-gen", gen_stub_pyclass)]
 #[pyclass]
 struct ReportReaderRunState {
     #[pyo3(get, set)]
@@ -30,7 +31,7 @@ struct ReportReaderRunState {
 }
 
 /// Create a fresh report state with no extraction evidence.
-#[gen_stub_pyfunction]
+#[cfg_attr(feature = "stub-gen", gen_stub_pyfunction)]
 #[pyfunction]
 fn create_report_reader_run_state(
     sensitive_meta: Payload<PyAny, SensitiveMetadata>,

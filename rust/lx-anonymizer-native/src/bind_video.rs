@@ -28,6 +28,7 @@ use lx_video::Ratio;
 use lx_video::{budget, encoder, filters, probe, ErrorKind as VideoErrorKind, VideoError};
 use pyo3::prelude::*;
 use pyo3::types::{PyBool, PyBytes, PyFloat, PyInt, PyString};
+#[cfg(feature = "stub-gen")]
 use pyo3_stub_gen::{
     derive::{gen_stub_pyclass, gen_stub_pyfunction, gen_stub_pymethods},
     PyStubType, TypeInfo,
@@ -53,6 +54,7 @@ impl<'py> FromPyObject<'py> for MediaPath {
     }
 }
 
+#[cfg(feature = "stub-gen")]
 impl PyStubType for MediaPath {
     fn type_output() -> TypeInfo {
         crate::stubs::stub_type("str | os.PathLike[str]", &["os"])
@@ -172,7 +174,7 @@ fn with_signal_cancellation<T: Send>(
 // ------------------------------------------------------------------ budget
 
 /// Interval-subdivision probe positions, sorted.
-#[gen_stub_pyfunction]
+#[cfg_attr(feature = "stub-gen", gen_stub_pyfunction)]
 #[pyfunction]
 fn video_metadata_probe_frames(total_frames: i64, maximum_probes: i64) -> NativeResult<Vec<i64>> {
     Ok(budget::metadata_probe_frames(total_frames, maximum_probes)?
@@ -181,14 +183,14 @@ fn video_metadata_probe_frames(total_frames: i64, maximum_probes: i64) -> Native
 }
 
 /// Rejects a non-finite or non-positive analysis budget.
-#[gen_stub_pyfunction]
+#[cfg_attr(feature = "stub-gen", gen_stub_pyfunction)]
 #[pyfunction]
 fn video_validate_analysis_budget(maximum_seconds: f64) -> NativeResult<()> {
     Ok(budget::validate_analysis_budget(maximum_seconds)?)
 }
 
 /// `None` to continue, else `(reason, projected_seconds)`.
-#[gen_stub_pyfunction]
+#[cfg_attr(feature = "stub-gen", gen_stub_pyfunction)]
 #[pyfunction]
 fn video_check_analysis_budget(
     total_frames: i64,
@@ -218,7 +220,7 @@ fn video_check_analysis_budget(
 // ------------------------------------------------------------------ filters
 
 /// `(video_filter, audio_filter)` that drop the given frame indices.
-#[gen_stub_pyfunction]
+#[cfg_attr(feature = "stub-gen", gen_stub_pyfunction)]
 #[pyfunction]
 fn video_build_frame_drop_filters(
     frames: Vec<i64>,
@@ -229,7 +231,7 @@ fn video_build_frame_drop_filters(
 }
 
 /// Inclusive runs of the sorted unique indices.
-#[gen_stub_pyfunction]
+#[cfg_attr(feature = "stub-gen", gen_stub_pyfunction)]
 #[pyfunction]
 fn video_frame_ranges(frames: Vec<i64>) -> NativeResult<Vec<(u64, u64)>> {
     Ok(filters::frame_ranges(&frames)?
@@ -239,21 +241,21 @@ fn video_frame_ranges(frames: Vec<i64>) -> NativeResult<Vec<(u64, u64)>> {
 }
 
 /// Returns the rate or raises for a non-finite or non-positive value.
-#[gen_stub_pyfunction]
+#[cfg_attr(feature = "stub-gen", gen_stub_pyfunction)]
 #[pyfunction]
 fn video_validated_frame_rate(frame_rate: f64) -> NativeResult<f64> {
     Ok(filters::validated_frame_rate(frame_rate)?)
 }
 
 /// Whether a filter expression is too long for argv and needs a script.
-#[gen_stub_pyfunction]
+#[cfg_attr(feature = "stub-gen", gen_stub_pyfunction)]
 #[pyfunction]
 fn video_needs_filter_script(expression: &str) -> bool {
     commands::needs_filter_script(expression)
 }
 
 /// `max(10, llm_timeout_seconds * 10)`.
-#[gen_stub_pyfunction]
+#[cfg_attr(feature = "stub-gen", gen_stub_pyfunction)]
 #[pyfunction]
 fn video_frame_removal_timeout_seconds(llm_timeout_seconds: i64) -> i64 {
     commands::frame_removal_timeout_seconds(llm_timeout_seconds)
@@ -262,7 +264,7 @@ fn video_frame_removal_timeout_seconds(llm_timeout_seconds: i64) -> i64 {
 // ------------------------------------------------------------------ probe parsing
 
 /// `(video_codec, pixel_format, width, height, has_audio, container, can_stream_copy)`.
-#[gen_stub_pyfunction]
+#[cfg_attr(feature = "stub-gen", gen_stub_pyfunction)]
 #[pyfunction]
 fn video_parse_format(
     stdout: &Bound<'_, PyBytes>,
@@ -280,21 +282,21 @@ fn video_parse_format(
 }
 
 /// The first video stream's frame rate, or `None` when unusable.
-#[gen_stub_pyfunction]
+#[cfg_attr(feature = "stub-gen", gen_stub_pyfunction)]
 #[pyfunction]
 fn video_parse_frame_rate_document(stdout: &Bound<'_, PyBytes>) -> NativeResult<Option<f64>> {
     Ok(probe::parse_frame_rate_document(stdout.as_bytes())?.map(|rate| rate.value))
 }
 
 /// Parses an FFprobe frame-rate string (`30000/1001`, `25`, ...).
-#[gen_stub_pyfunction]
+#[cfg_attr(feature = "stub-gen", gen_stub_pyfunction)]
 #[pyfunction]
 fn video_parse_frame_rate_text(text: &str) -> Option<f64> {
     probe::parse_frame_rate_text(text).map(|rate| rate.value)
 }
 
 /// Exact `(numerator, denominator)` of the probed time base; never guessed.
-#[gen_stub_pyfunction]
+#[cfg_attr(feature = "stub-gen", gen_stub_pyfunction)]
 #[pyfunction]
 fn video_parse_time_base(stdout: &str) -> NativeResult<(i64, i64)> {
     let base = probe::parse_time_base_output(stdout)?;
@@ -303,7 +305,7 @@ fn video_parse_time_base(stdout: &str) -> NativeResult<(i64, i64)> {
 
 /// Timestamp-preserving output options; `time_base_known=False` leaves the
 /// MP4 timescale to the muxer.
-#[gen_stub_pyfunction]
+#[cfg_attr(feature = "stub-gen", gen_stub_pyfunction)]
 #[pyfunction]
 fn video_timestamp_args(
     time_base_known: bool,
@@ -323,7 +325,7 @@ fn video_timestamp_args(
 }
 
 /// Whether `-c copy` is viable for these codec and pixel-format names.
-#[gen_stub_pyfunction]
+#[cfg_attr(feature = "stub-gen", gen_stub_pyfunction)]
 #[pyfunction]
 fn video_can_use_stream_copy(
     video_codec: &str,
@@ -337,7 +339,7 @@ fn video_can_use_stream_copy(
 // ------------------------------------------------------------------ encoder
 
 /// Encoder argv fragment for `kind` (`nvenc`/`cpu`) and `mode`.
-#[gen_stub_pyfunction]
+#[cfg_attr(feature = "stub-gen", gen_stub_pyfunction)]
 #[pyfunction]
 fn video_encoder_args(kind: &str, mode: &str, fallback: bool) -> NativeResult<Vec<String>> {
     Ok(encoder::build_encoder_args(
@@ -348,7 +350,7 @@ fn video_encoder_args(kind: &str, mode: &str, fallback: bool) -> NativeResult<Ve
 }
 
 /// `(name, preset_param, preset_value, quality_param, quality_value, type, fallback_preset)`.
-#[gen_stub_pyfunction]
+#[cfg_attr(feature = "stub-gen", gen_stub_pyfunction)]
 #[pyfunction]
 fn video_preferred_encoder(
     kind: &str,
@@ -366,7 +368,7 @@ fn video_preferred_encoder(
 }
 
 /// Argv of the NVENC availability probe.
-#[gen_stub_pyfunction]
+#[cfg_attr(feature = "stub-gen", gen_stub_pyfunction)]
 #[pyfunction]
 fn video_nvenc_probe_argv() -> Vec<String> {
     encoder::nvenc_probe_argv()
@@ -375,7 +377,7 @@ fn video_nvenc_probe_argv() -> Vec<String> {
 // ------------------------------------------------------------------ mask plans
 
 /// A resolved mask region (`VideoMaskRegionCore` fields).
-#[gen_stub_pyclass]
+#[cfg_attr(feature = "stub-gen", gen_stub_pyclass)]
 #[pyclass(frozen, module = "lx_anonymizer._lx_anonymizer_native")]
 #[derive(Clone, Copy)]
 pub struct NativeMaskRegion {
@@ -458,7 +460,7 @@ fn config_value(value: &Bound<'_, PyAny>) -> PyResult<ConfigValue> {
 }
 
 /// Resolves the mask region; `(region, "")` or `(None, rejection_reason)`.
-#[gen_stub_pyfunction]
+#[cfg_attr(feature = "stub-gen", gen_stub_pyfunction)]
 #[pyfunction]
 fn video_resolve_mask_region(
     default: (i64, i64, i64, i64, i64, i64),
@@ -493,7 +495,7 @@ fn video_resolve_mask_region(
 }
 
 /// The `-vf` expression for a region, or `None` when nothing needs masking.
-#[gen_stub_pyfunction]
+#[cfg_attr(feature = "stub-gen", gen_stub_pyfunction)]
 #[pyfunction]
 fn video_mask_filter(region: NativeMaskRegion, mode: &str) -> NativeResult<Option<String>> {
     Ok(
@@ -505,7 +507,7 @@ fn video_mask_filter(region: NativeMaskRegion, mode: &str) -> NativeResult<Optio
 }
 
 /// Output `(width, height)` a masked video must have.
-#[gen_stub_pyfunction]
+#[cfg_attr(feature = "stub-gen", gen_stub_pyfunction)]
 #[pyfunction]
 fn video_expected_output_dimensions(
     region: NativeMaskRegion,
@@ -518,7 +520,7 @@ fn video_expected_output_dimensions(
 }
 
 /// `VideoProcessor.mask_video` drawbox filter, or `None` when nothing is masked.
-#[gen_stub_pyfunction]
+#[cfg_attr(feature = "stub-gen", gen_stub_pyfunction)]
 #[pyfunction]
 fn video_processor_mask_filter(
     config: (i64, i64, i64, i64, i64, i64),
@@ -535,7 +537,7 @@ fn video_processor_mask_filter(
 }
 
 /// Dimension backfill status for probed source and anonymized dimensions.
-#[gen_stub_pyfunction]
+#[cfg_attr(feature = "stub-gen", gen_stub_pyfunction)]
 #[pyfunction]
 fn video_plan_dimension_backfill(
     source: (i64, i64),
@@ -548,7 +550,7 @@ fn video_plan_dimension_backfill(
 }
 
 /// Validates the ROI bounds of `_validate_roi`; returns `valid`, `negative`, `empty` or `too_large`.
-#[gen_stub_pyfunction]
+#[cfg_attr(feature = "stub-gen", gen_stub_pyfunction)]
 #[pyfunction]
 fn video_validate_roi_bounds(x: i64, y: i64, width: i64, height: i64) -> String {
     match mask_plan::validate_roi_bounds(x, y, width, height) {
@@ -575,7 +577,7 @@ fn filter_arg(filter_kind: &str, filter: String) -> NativeResult<VideoFilterArg>
 }
 
 /// Argv of an FFprobe probe: `kind` is `format`, `frame_rate` or `time_base`.
-#[gen_stub_pyfunction]
+#[cfg_attr(feature = "stub-gen", gen_stub_pyfunction)]
 #[pyfunction]
 fn video_ffprobe_argv(kind: &str, video: MediaPath) -> NativeResult<Vec<String>> {
     let built = match kind {
@@ -593,7 +595,7 @@ fn video_ffprobe_argv(kind: &str, video: MediaPath) -> NativeResult<Vec<String>>
 
 /// Stream copy (`kind="copy"`) or mask-path copy (`kind="mask_copy"`) or
 /// detector finalisation (`kind="finalize"`).
-#[gen_stub_pyfunction]
+#[cfg_attr(feature = "stub-gen", gen_stub_pyfunction)]
 #[pyfunction]
 fn video_copy_argv(kind: &str, input: MediaPath, output: MediaPath) -> NativeResult<Vec<String>> {
     let built = match kind {
@@ -610,7 +612,7 @@ fn video_copy_argv(kind: &str, input: MediaPath, output: MediaPath) -> NativeRes
 }
 
 /// Fast re-encode argv.
-#[gen_stub_pyfunction]
+#[cfg_attr(feature = "stub-gen", gen_stub_pyfunction)]
 #[pyfunction]
 fn video_reencode_argv(
     input: MediaPath,
@@ -621,7 +623,7 @@ fn video_reencode_argv(
 }
 
 /// Pixel-format conversion argv; empty `encoder_args` selects the named CPU fallback.
-#[gen_stub_pyfunction]
+#[cfg_attr(feature = "stub-gen", gen_stub_pyfunction)]
 #[pyfunction]
 fn video_pixel_conversion_argv(
     input: MediaPath,
@@ -638,7 +640,7 @@ fn video_pixel_conversion_argv(
 }
 
 /// `VideoProcessor.mask_video` argv.
-#[gen_stub_pyfunction]
+#[cfg_attr(feature = "stub-gen", gen_stub_pyfunction)]
 #[pyfunction]
 fn video_processor_mask_argv(
     input: MediaPath,
@@ -650,7 +652,7 @@ fn video_processor_mask_argv(
 }
 
 /// PNG frame extraction argv.
-#[gen_stub_pyfunction]
+#[cfg_attr(feature = "stub-gen", gen_stub_pyfunction)]
 #[pyfunction]
 fn video_extract_frames_argv(
     video: MediaPath,
@@ -661,7 +663,7 @@ fn video_extract_frames_argv(
 }
 
 /// `VideoProcessor.remove_frames_streaming` argv.
-#[gen_stub_pyfunction]
+#[cfg_attr(feature = "stub-gen", gen_stub_pyfunction)]
 #[pyfunction]
 fn video_processor_remove_frames_argv(
     input: MediaPath,
@@ -681,7 +683,7 @@ fn video_processor_remove_frames_argv(
 }
 
 /// `MaskApplication.mask_video_streaming` argv.
-#[gen_stub_pyfunction]
+#[cfg_attr(feature = "stub-gen", gen_stub_pyfunction)]
 #[pyfunction]
 fn video_mask_streaming_argv(
     input: MediaPath,
@@ -693,7 +695,7 @@ fn video_mask_streaming_argv(
 }
 
 /// Frame-cleaner removal argv; `fallback=True` builds the named CPU fallback.
-#[gen_stub_pyfunction]
+#[cfg_attr(feature = "stub-gen", gen_stub_pyfunction)]
 #[pyfunction]
 fn video_frame_removal_argv(
     filter_kind: &str,
@@ -726,7 +728,7 @@ fn video_frame_removal_argv(
 }
 
 /// Named-pipe `(writer, reader)` argv pair.
-#[gen_stub_pyfunction]
+#[cfg_attr(feature = "stub-gen", gen_stub_pyfunction)]
 #[pyfunction]
 fn video_named_pipe_argv(
     filter_kind: &str,
@@ -743,7 +745,7 @@ fn video_named_pipe_argv(
 }
 
 /// `{stem}.dimension-backfill.{pid}{suffix}` beside the anonymized video.
-#[gen_stub_pyfunction]
+#[cfg_attr(feature = "stub-gen", gen_stub_pyfunction)]
 #[pyfunction]
 fn video_backfill_temp_output(anonymized: MediaPath, pid: u32) -> NativeResult<String> {
     Ok(mask_plan::backfill_temp_output(&anonymized, pid)?
@@ -775,7 +777,7 @@ fn policy(grace_seconds: f64, reap_seconds: f64) -> NativeResult<ProcessPolicy> 
 /// Runs one owned command (own process group, deadline, SIGTERM/SIGKILL,
 /// bounded reap). Returns `(stdout, stderr_tail)`; non-zero exit raises
 /// `NativeProcessError`.
-#[gen_stub_pyfunction]
+#[cfg_attr(feature = "stub-gen", gen_stub_pyfunction)]
 #[pyfunction]
 fn video_run_command(
     py: Python<'_>,
@@ -796,7 +798,7 @@ fn video_run_command(
 }
 
 /// Cleanup report of a closed attempt.
-#[gen_stub_pyclass]
+#[cfg_attr(feature = "stub-gen", gen_stub_pyclass)]
 #[pyclass(frozen, module = "lx_anonymizer._lx_anonymizer_native")]
 pub struct VideoCleanupReport {
     #[pyo3(get)]
@@ -836,7 +838,7 @@ impl From<CleanupReport> for VideoCleanupReport {
 /// directory and candidate output of one video attempt. Not shareable across
 /// threads; there is no registry. `close()` returns a report; dropping the
 /// object without `close()` performs the same cleanup.
-#[gen_stub_pyclass]
+#[cfg_attr(feature = "stub-gen", gen_stub_pyclass)]
 #[pyclass(unsendable, module = "lx_anonymizer._lx_anonymizer_native")]
 pub struct VideoAttemptResources {
     inner: Option<AttemptCore>,
@@ -861,7 +863,7 @@ impl VideoAttemptResources {
 /// Creates one attempt's resource owner with its private directory inside
 /// `staging_dir` (the caller's attempt directory). There is no Python
 /// constructor: this is the only way to obtain one.
-#[gen_stub_pyfunction]
+#[cfg_attr(feature = "stub-gen", gen_stub_pyfunction)]
 #[pyfunction]
 fn video_attempt_resources(
     attempt_id: &str,
@@ -880,7 +882,7 @@ fn video_attempt_resources(
     })
 }
 
-#[gen_stub_pymethods]
+#[cfg_attr(feature = "stub-gen", gen_stub_pymethods)]
 #[pymethods]
 impl VideoAttemptResources {
     /// The private temporary directory.

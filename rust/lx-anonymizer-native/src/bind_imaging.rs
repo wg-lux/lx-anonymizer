@@ -26,6 +26,7 @@ use pyo3::{
     types::{PyBool, PyFloat, PyInt, PyString},
 };
 
+#[cfg(feature = "stub-gen")]
 use pyo3_stub_gen::derive::gen_stub_pyfunction;
 
 use crate::{
@@ -348,13 +349,13 @@ fn normalize_roi_native(
     })
 }
 
-#[gen_stub_pyfunction]
+#[cfg_attr(feature = "stub-gen", gen_stub_pyfunction)]
 #[pyfunction]
 fn region_enclosing_box(boxes: Vec<RegionBox>) -> RegionBox {
     region_merge::enclosing_box(&boxes)
 }
 
-#[gen_stub_pyfunction]
+#[cfg_attr(feature = "stub-gen", gen_stub_pyfunction)]
 #[pyfunction]
 fn region_bounding_box_xywh(boxes: Vec<RegionBox>) -> NativeResult<RegionBox> {
     let corners = boxes
@@ -409,7 +410,7 @@ fn region_split_recursive(
     }))
 }
 
-#[gen_stub_pyfunction]
+#[cfg_attr(feature = "stub-gen", gen_stub_pyfunction)]
 #[pyfunction]
 fn region_merge_nearby(
     py: Python<'_>,
@@ -419,13 +420,13 @@ fn region_merge_nearby(
     py.allow_threads(move || region_merge::merge_nearby_regions(&boxes, merge_distance))
 }
 
-#[gen_stub_pyfunction]
+#[cfg_attr(feature = "stub-gen", gen_stub_pyfunction)]
 #[pyfunction]
 fn region_should_merge(first: RegionBox, second: RegionBox, merge_distance: i64) -> bool {
     region_merge::regions_should_merge(first, second, merge_distance)
 }
 
-#[gen_stub_pyfunction]
+#[cfg_attr(feature = "stub-gen", gen_stub_pyfunction)]
 #[pyfunction]
 fn region_word_span(
     py: Python<'_>,
@@ -488,7 +489,7 @@ fn east_postprocess_native(
     )
 }
 
-#[gen_stub_pyfunction]
+#[cfg_attr(feature = "stub-gen", gen_stub_pyfunction)]
 #[pyfunction]
 fn east_nms_native(
     py: Python<'_>,
@@ -513,13 +514,13 @@ fn east_nms_native(
     })
 }
 
-#[gen_stub_pyfunction]
+#[cfg_attr(feature = "stub-gen", gen_stub_pyfunction)]
 #[pyfunction]
 fn east_clip_box_native(bbox: RegionBox, width: i64, height: i64) -> Option<RegionBox> {
     east::clip_box_to_image(bbox, width, height)
 }
 
-#[gen_stub_pyfunction]
+#[cfg_attr(feature = "stub-gen", gen_stub_pyfunction)]
 #[pyfunction]
 fn east_merge_native(
     detections: Vec<DetectionTuple>,
@@ -533,7 +534,7 @@ fn east_merge_native(
         .collect()
 }
 
-#[gen_stub_pyfunction]
+#[cfg_attr(feature = "stub-gen", gen_stub_pyfunction)]
 #[pyfunction]
 fn east_sort_native(
     detections: Vec<DetectionTuple>,
@@ -579,13 +580,13 @@ fn phi_score_format(format: &str) -> NativeResult<phi_rows::ScoreFormat> {
     }
 }
 
-#[gen_stub_pyfunction]
+#[cfg_attr(feature = "stub-gen", gen_stub_pyfunction)]
 #[pyfunction]
 fn phi_class_ids(config: &str) -> NativeResult<Vec<i64>> {
     Ok(phi_rows::parse_class_ids(config)?)
 }
 
-#[gen_stub_pyfunction]
+#[cfg_attr(feature = "stub-gen", gen_stub_pyfunction)]
 #[pyfunction]
 fn phi_input_transform(
     width: i64,
@@ -613,13 +614,13 @@ fn phi_input_transform(
     ))
 }
 
-#[gen_stub_pyfunction]
+#[cfg_attr(feature = "stub-gen", gen_stub_pyfunction)]
 #[pyfunction]
 fn phi_score_row(row: Vec<f32>, format: &str) -> NativeResult<(f64, usize)> {
     Ok(phi_rows::score_row(&row, phi_score_format(format)?))
 }
 
-#[gen_stub_pyfunction]
+#[cfg_attr(feature = "stub-gen", gen_stub_pyfunction)]
 #[pyfunction]
 fn phi_convert_box(
     bbox: (f32, f32, f32, f32),
@@ -634,7 +635,7 @@ fn phi_convert_box(
     )?)
 }
 
-#[gen_stub_pyfunction]
+#[cfg_attr(feature = "stub-gen", gen_stub_pyfunction)]
 #[pyfunction]
 fn phi_nms_native(
     py: Python<'_>,
@@ -679,7 +680,7 @@ fn phi_rows_to_boxes_native(
     )?)
 }
 
-#[gen_stub_pyfunction]
+#[cfg_attr(feature = "stub-gen", gen_stub_pyfunction)]
 #[pyfunction]
 fn ocr_crop_rect_native(
     region: Roi,
@@ -696,7 +697,7 @@ fn ocr_crop_rect_native(
     Ok(ocr_roi::crop_rect(Some(&roi), height, width)?.map(|r| (r.x, r.y, r.x2, r.y2)))
 }
 
-#[gen_stub_pyfunction]
+#[cfg_attr(feature = "stub-gen", gen_stub_pyfunction)]
 #[pyfunction]
 fn ocr_confidence_native(score: f64) -> f64 {
     ocr_roi::normalize_confidence(Some(score))

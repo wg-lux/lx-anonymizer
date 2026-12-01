@@ -78,7 +78,7 @@ except ImportError:
         height: Any = None,
     ) -> Any:
         raise ImportError(
-            "CRAFT text detection requires 'hezar' package. Install with: pip install lx-anonymizer[llm]"
+            "CRAFT text detection requires 'hezar' package. Install with: pip install lx-anonymizer[legacy]"
         )
 
 

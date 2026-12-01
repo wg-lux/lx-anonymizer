@@ -11,6 +11,7 @@ use pyo3::{
     prelude::*,
     types::{PyDict, PyList, PySet, PyString, PyTuple},
 };
+#[cfg(feature = "stub-gen")]
 use pyo3_stub_gen::derive::{gen_stub_pyclass, gen_stub_pyfunction, gen_stub_pymethods};
 
 use crate::{
@@ -58,7 +59,7 @@ contract!(AnalysisCoverage, "lx_anonymizer.processing_contracts" => "MetadataAna
 contract!(ScreenAnchor, "lx_anonymizer.frame_cleaner.frame_screening" => "ScreenReference");
 
 /// Mutable analysis data for one video. The Python cleaner owns its lifetime.
-#[gen_stub_pyclass]
+#[cfg_attr(feature = "stub-gen", gen_stub_pyclass)]
 #[pyclass]
 struct FrameCleanerRunState {
     #[pyo3(get, set)]
@@ -103,7 +104,7 @@ struct FrameCleanerRunState {
 }
 
 /// Allocate fresh analysis state for one video.
-#[gen_stub_pyfunction]
+#[cfg_attr(feature = "stub-gen", gen_stub_pyfunction)]
 #[pyfunction]
 fn create_frame_cleaner_run_state(
     py: Python<'_>,
@@ -144,7 +145,7 @@ fn create_frame_cleaner_run_state(
     })
 }
 
-#[gen_stub_pymethods]
+#[cfg_attr(feature = "stub-gen", gen_stub_pymethods)]
 #[pymethods]
 impl FrameCleanerRunState {
     fn set_phi_sampling(&mut self, limit: usize, stride: usize) -> NativeResult<()> {

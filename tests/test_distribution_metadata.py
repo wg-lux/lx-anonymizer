@@ -99,3 +99,39 @@ def test_maturin_ships_native_stub_and_builds_extension_module() -> None:
     # link libpython.
     assert maturin["features"] == ["extension-module"]
     assert Path("lx_anonymizer/_lx_anonymizer_native.pyi").is_file()
+
+
+def test_model_hardware_and_training_extras_are_separate() -> None:
+    project = _pyproject()["project"]
+    extras = {
+        group: {_dependency_name(requirement) for requirement in requirements}
+        for group, requirements in project["optional-dependencies"].items()
+    }
+    assert {"torch", "torchvision", "transformers", "rapidocr", "onnxruntime"} <= extras["cpu"]
+    assert {"torch", "torchvision", "transformers", "rapidocr", "onnxruntime-gpu"} <= extras["gpu"]
+    assert "onnxruntime" not in extras["gpu"]
+    assert "onnxruntime-gpu" not in extras["cpu"]
+    assert {"ultralytics", "onnx"} <= extras["training"]
+
+
+class CargoDependency(TypedDict):
+    optional: bool
+
+
+CargoBinary = TypedDict("CargoBinary", {"name": str, "required-features": list[str]})
+
+
+class CargoManifest(TypedDict):
+    dependencies: dict[str, CargoDependency]
+    features: dict[str, list[str]]
+    bin: list[CargoBinary]
+
+
+def test_native_stub_generator_is_a_separate_cargo_feature() -> None:
+    cargo = cast(CargoManifest, tomllib.loads(Path("Cargo.toml").read_text()))
+    assert cargo["dependencies"]["pyo3-stub-gen"]["optional"] is True
+    assert cargo["features"]["stub-gen"] == ["dep:pyo3-stub-gen"]
+    assert any(
+        binary["name"] == "stub_gen" and binary["required-features"] == ["stub-gen"]
+        for binary in cargo["bin"]
+    )

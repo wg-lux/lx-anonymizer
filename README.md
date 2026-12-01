@@ -66,27 +66,42 @@ flake outputs. You do not need to commit or publish local `result` or
 pip install lx-anonymizer
 ```
 
-The base package installs the public API, CLI, PDF/image processing, detector
-training, spaCy-based metadata extraction, and PyTesseract fallback OCR. Install
-extras only when you need the corresponding hardware or development feature set:
-```bash
-pip install "lx-anonymizer[dev]"      # local development tooling
-pip install "lx-anonymizer[cpu]"      # CPU PyTorch wheel selection
-pip install "lx-anonymizer[gpu]"      # CUDA PyTorch wheel selection
-```
+The base package includes report, frame, image, and DICOM processing with
+Tesseract OCR and the bundled spaCy model. Install extras for the workloads
+that use them.
+
+| Extra | Workload |
+| --- | --- |
+| `dev` | Type checking, linting, and unit tests |
+| `cpu`, `gpu` | RapidOCR and PyTorch OCR models on the selected hardware |
+| `training` | Train a PHI detector with Ultralytics and export ONNX |
+| `legacy` | Flair NER and CRAFT detection with Hezar |
+| `wheel` | Zig for local cross-platform wheel builds |
+
+For example, use `pip install "lx-anonymizer[cpu]"` for the CPU model stack.
+Exhaustive video OCR requires the RapidOCR backend from `cpu` or `gpu`.
+The `cpu` and `gpu` extras are mutually exclusive in uv. They select one ONNX
+runtime and route `torch` and `torchvision` to the corresponding wheel index.
 
 ### From source
+
 ```bash
 git clone https://github.com/wg-lux/lx-anonymizer.git
 cd lx-anonymizer
-uv sync --extra dev --extra cpu  # development + CPU PyTorch stack
-uv sync --extra gpu  # CUDA 12.8 PyTorch-dependent features
+uv sync --extra dev
+source .venv/bin/activate
+uvx maturin develop --uv --locked
 ```
 
-The `cpu` and `gpu` extras are mutually exclusive in uv. The CPU extra routes
-`torch`, `torchaudio`, and `torchvision` to PyTorch's CPU wheel index; the GPU
-extra routes them to PyTorch's CUDA 12.8 wheel index and adds
-`onnxruntime-gpu`.
+When upgrading an existing virtual environment that had both OpenCV wheels,
+run `uv sync --extra dev --reinstall-package opencv-python-headless` once to
+restore the shared `cv2` files after removing the GUI wheel.
+
+Add `--extra cpu` or `--extra gpu` to the sync command for model execution.
+On a disconnected development machine, populate the Cargo cache with
+`cargo fetch --locked` while online, then use `maturin develop --offline --locked`.
+Build from a checkout containing the workspace member manifests alongside their
+Rust sources.
 
 ### Nix development shell
 ```bash
@@ -102,7 +117,7 @@ This loads GPU, OCR, and tooling dependencies declared in `devenv.nix`.
 PyPI releases now use a split artifact strategy:
 
 - platform wheels are built in GitHub Actions with `maturin` and include the Rust extension
-- the source distribution is still built from `pyproject.toml` with `python -m build --sdist`
+- the source distribution is still built from `pyproject.toml` with `uv build --sdist`
 
 For a local source-package sanity check:
 
@@ -115,6 +130,7 @@ If you build the local wheel on a non-manylinux host (for example Nix), pass the
 desired compatibility target explicitly:
 
 ```bash
+uv sync --extra wheel
 make pypi-wheel PYPI_COMPATIBILITY=manylinux_2_34
 ```
 
@@ -173,7 +189,7 @@ The intended release path is now:
 The release workflow publishes:
 
 - native wheels built with `maturin`
-- an sdist built with `python -m build --sdist`
+- an sdist built with `uv build --sdist`
 
 ## Configuration
 

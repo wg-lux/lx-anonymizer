@@ -1,20 +1,17 @@
+from __future__ import annotations
+
 import os
 import re
 from os import PathLike
-from typing import Any, Protocol, TypeAlias, cast
+from typing import TYPE_CHECKING, Any, Protocol, TypeAlias, cast
 
-import torch  # type: ignore[import-not-found]
 from PIL import Image
-from transformers import (  # type: ignore[import-untyped]
-    DonutProcessor,
-    VisionEncoderDecoderModel,
-)
 
 from lx_anonymizer.runtime_types import Box
 from lx_anonymizer.setup.custom_logger import get_logger
 
-# Set the environment variable to avoid memory fragmentation
-os.environ["PYTORCH_ALLOC_CONF"] = "expandable_segments:True"
+if TYPE_CHECKING:
+    import torch  # type: ignore[import-not-found]
 
 logger = get_logger(__name__)
 
@@ -80,10 +77,6 @@ class DonutProcessorFactory(Protocol):
 
 class DonutModelFactory(Protocol):
     def from_pretrained(self, model_id: str, **kwargs: Any) -> DonutModelLike: ...
-
-
-donut_processor_factory = cast(DonutProcessorFactory, DonutProcessor)
-donut_model_factory = cast(DonutModelFactory, VisionEncoderDecoderModel)
 
 
 def get_decoder_start_token_id(tokenizer: DonutTokenizer) -> int:
@@ -351,12 +344,30 @@ def donut_full_image_ocr(image_input: ImageInput, token: str | None = None) -> s
     model_id = "naver-clova-ix/donut-base-finetuned-docvqa"
 
     try:
-        # Ensure we have a PIL Image
         if isinstance(image_input, Image.Image):
             image = image_input.convert("RGB")
         else:
-            image = Image.open(image_input).convert("RGB")
+            with Image.open(image_input) as source:
+                image = source.convert("RGB")
+    except (OSError, ValueError, Image.DecompressionBombError):
+        logger.error("Error in Donut OCR")
+        return ""
 
+    os.environ.setdefault("PYTORCH_ALLOC_CONF", "expandable_segments:True")
+    try:
+        import torch  # type: ignore[import-not-found]
+        from transformers import (  # type: ignore[import-untyped]
+            DonutProcessor,
+            VisionEncoderDecoderModel,
+        )
+    except ImportError:
+        logger.error("Donut OCR requires the lx-anonymizer[cpu] or lx-anonymizer[gpu] extra")
+        return ""
+
+    donut_processor_factory = cast(DonutProcessorFactory, DonutProcessor)
+    donut_model_factory = cast(DonutModelFactory, VisionEncoderDecoderModel)
+
+    try:
         width, height = image.size
         large_image = width > 800 or height > 800
 
@@ -448,11 +459,6 @@ def donut_full_image_ocr(image_input: ImageInput, token: str | None = None) -> s
                 model_id, use_fast=True, use_auth_token=token
             )
             model = donut_model_factory.from_pretrained(model_id, use_auth_token=token)
-
-            if isinstance(image_input, Image.Image):
-                image = image_input.convert("RGB")
-            else:
-                image = Image.open(image_input).convert("RGB")
 
             chunks, positions = split_image_into_chunks(
                 image, max_height=600, max_width=600

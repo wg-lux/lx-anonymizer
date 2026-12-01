@@ -25,6 +25,7 @@ mod bind_imaging;
 mod bind_report;
 mod bind_video;
 
+#[cfg(feature = "stub-gen")]
 pub use stubs::stub_info;
 
 #[pymodule]

@@ -169,16 +169,14 @@ def train_phi_region_detector(
 
     The resulting ONNX file matches the runtime contract in
     `phi_region_detector.py`: RGB input, square image size, YOLO xywh boxes, and
-    class-score rows. Training is part of the standard installation so continuous
-    model-improvement loops can use the same package as runtime processing.
+    class-score rows. Install the training extra to train and export models.
     """
 
     try:
         from ultralytics import YOLO  # type: ignore[import-not-found]
     except ImportError as exc:
         raise PhiRegionDetectorTrainingError(
-            "The standard installation is incomplete: PHI detector training "
-            "requires the bundled `ultralytics` dependency."
+            "PHI detector training requires Ultralytics. Install lx-anonymizer[training]."
         ) from exc
 
     yolo_factory = cast(_YoloFactory, YOLO)

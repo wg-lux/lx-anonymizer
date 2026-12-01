@@ -23,7 +23,7 @@ entrypoints:
   purpose: OCR text quality, box geometry, ROI expansion, colour sampling and fuzzy matching bindings
 - name: Stub generator
   file: lx-anonymizer-native/src/bin/stub_gen.rs
-  purpose: Regenerates lx_anonymizer/_lx_anonymizer_native.pyi; excluded from the wheel
+  purpose: Regenerates lx_anonymizer/_lx_anonymizer_native.pyi with the stub-gen Cargo feature
 files:
 - path: lx-anonymizer-native/src/errors.rs
   purpose: ErrorKind, NativeError, NativeResult, IntoPyResult and the Native*Error Python classes

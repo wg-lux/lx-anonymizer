@@ -295,7 +295,7 @@ legacy image strand (`main_with_reassembly`, `pipeline_manager`,
   `except Exception` boundaries miss. The 10 current `expect()` calls on regex
   compilation and `#![allow(unsafe_op_in_unsafe_fn)]` must go.
 - **Stubs:** `pyo3-stub-gen` generates `lx_anonymizer/_lx_anonymizer_native.pyi`
-  through `cargo run --bin stub_gen`; a CI drift check runs `git diff --exit-code`.
+  through `cargo run --features stub-gen --bin stub_gen`; a CI drift check runs `git diff --exit-code`.
   Manual `stubs.rs` declarations are used where the generator would publish
   `Any` or a weaker type (numpy arrays, `#[pyo3(signature)]` defaults).
 - **Capabilities:** endoreg-db calls
@@ -678,7 +678,7 @@ cargo fmt --check
 cargo clippy --all-targets -- -D warnings
 cargo test
 uv sync --extra dev
-cargo run --bin stub_gen && git diff --exit-code lx_anonymizer/_lx_anonymizer_native.pyi
+cargo run --features stub-gen --bin stub_gen && git diff --exit-code lx_anonymizer/_lx_anonymizer_native.pyi
 .devenv/state/venv/bin/pyright
 uv run pytest -q tests/test_ocr_text_native.py tests/test_native_box_operations.py \
   tests/test_setup_and_utils_units.py tests/test_dicom_anonymization.py \

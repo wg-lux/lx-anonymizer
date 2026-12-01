@@ -14,6 +14,7 @@ use lx_dicom_text::{dates, patterns, report, text_anon, DicomError, TextError};
 use numpy::{IntoPyArray, PyArrayDyn, PyArrayMethods, PyUntypedArray, PyUntypedArrayMethods};
 use pyo3::prelude::*;
 use pyo3::types::PyBytes;
+#[cfg(feature = "stub-gen")]
 use pyo3_stub_gen::derive::{gen_stub_pyclass, gen_stub_pyfunction, gen_stub_pymethods};
 
 use crate::capabilities::NativeCapability;
@@ -84,7 +85,7 @@ type FrameTuple = (
 );
 
 /// Regex PHI observation of one OCR'd frame; dates are `(year, month, day)`.
-#[gen_stub_pyfunction]
+#[cfg_attr(feature = "stub-gen", gen_stub_pyfunction)]
 #[pyfunction]
 fn extract_frame_metadata(py: Python<'_>, text: String) -> NativeResult<FrameTuple> {
     let meta = py.allow_threads(move || frame_metadata::extract_frame_metadata(&text))?;
@@ -112,7 +113,7 @@ fn meta_value(entry: &(bool, Option<String>)) -> MetaValue<'_> {
 /// `(is_sensitive, is_complete)` for `(present, text)` pairs of first_name,
 /// last_name, dob, casenumber, examination_date and gender. `present` without
 /// text marks a non-string value.
-#[gen_stub_pyfunction]
+#[cfg_attr(feature = "stub-gen", gen_stub_pyfunction)]
 #[pyfunction]
 fn frame_metadata_flags(
     values: Vec<(bool, Option<String>)>,
@@ -141,14 +142,14 @@ fn frame_metadata_flags(
 }
 
 /// ISO or numeric German date text as `(year, month, day)` (no dateparser).
-#[gen_stub_pyfunction]
+#[cfg_attr(feature = "stub-gen", gen_stub_pyfunction)]
 #[pyfunction]
 fn parse_metadata_date_text(text: &str) -> NativeResult<Option<DateTuple>> {
     Ok(dates::parse_metadata_date_text(text)?.map(date_tuple))
 }
 
 /// Normalise `dd.mm.yyyy`, `dd mm yyyy`, `ddmmyyyy` or `dd.mm.yy` to ISO.
-#[gen_stub_pyfunction]
+#[cfg_attr(feature = "stub-gen", gen_stub_pyfunction)]
 #[pyfunction]
 fn clean_date_value(text: &str) -> NativeResult<Option<String>> {
     Ok(dates::clean_date_value(text)?)
@@ -165,7 +166,7 @@ type FallbackTuple = (
 );
 
 /// Regex patient fallback `(first_name, last_name, dob, gender, casenumber)`.
-#[gen_stub_pyfunction]
+#[cfg_attr(feature = "stub-gen", gen_stub_pyfunction)]
 #[pyfunction]
 fn extract_patient_fallback(text: &str) -> NativeResult<Option<FallbackTuple>> {
     Ok(report::extract_patient_fallback(text)?.map(|info| {
@@ -186,7 +187,7 @@ type ExaminationTuple = (String, String, Option<String>, String);
 
 /// `Unters.: Last, First U-datum: dd.mm.yyyy HH:MM` as
 /// `(last, first, iso_date_or_None, time)`, or `None` without a regex match.
-#[gen_stub_pyfunction]
+#[cfg_attr(feature = "stub-gen", gen_stub_pyfunction)]
 #[pyfunction]
 fn parse_examination_format_1(
     line: &str,
@@ -205,7 +206,7 @@ fn parse_examination_format_1(
 }
 
 /// `(matched, iso_date_or_None)` for an `Eingang am: dd.mm.yyyy` line.
-#[gen_stub_pyfunction]
+#[cfg_attr(feature = "stub-gen", gen_stub_pyfunction)]
 #[pyfunction]
 fn parse_report_entry_date(line: &str) -> NativeResult<(bool, Option<String>)> {
     Ok(match report::parse_report_entry_date(line)? {
@@ -215,14 +216,14 @@ fn parse_report_entry_date(line: &str) -> NativeResult<(bool, Option<String>)> {
 }
 
 /// Drop title words (`Dr.`, `Herr`, `Prof`, ...) compared case-folded.
-#[gen_stub_pyfunction]
+#[cfg_attr(feature = "stub-gen", gen_stub_pyfunction)]
 #[pyfunction]
 fn remove_title_words(name: &str) -> String {
     report::remove_title_words(name)
 }
 
 /// `(patient, examiner, examination, endoscope)` extractor triggers for a line.
-#[gen_stub_pyfunction]
+#[cfg_attr(feature = "stub-gen", gen_stub_pyfunction)]
 #[pyfunction]
 fn classify_report_line(
     line: &str,
@@ -238,7 +239,7 @@ fn classify_report_line(
 }
 
 /// True when the stripped text has at least `min_text_length` characters.
-#[gen_stub_pyfunction]
+#[cfg_attr(feature = "stub-gen", gen_stub_pyfunction)]
 #[pyfunction]
 fn should_attempt_report_llm(text: &str, min_text_length: usize) -> bool {
     report::should_attempt_report_llm(text, min_text_length)
@@ -247,21 +248,21 @@ fn should_attempt_report_llm(text: &str, min_text_length: usize) -> bool {
 // --------------------------------------------------------- text anonymizer
 
 /// Replace ä/ö/ü/Ä/Ö/Ü by ae/oe/ue/AE/OE/UE; `ß` is kept.
-#[gen_stub_pyfunction]
+#[cfg_attr(feature = "stub-gen", gen_stub_pyfunction)]
 #[pyfunction]
 fn replace_umlauts(text: &str) -> String {
     text_anon::replace_umlauts(text)
 }
 
 /// Remove `Dr. med. `, `Dr. ` and `Prof.`.
-#[gen_stub_pyfunction]
+#[cfg_attr(feature = "stub-gen", gen_stub_pyfunction)]
 #[pyfunction]
 fn remove_titles(name: &str) -> NativeResult<String> {
     Ok(text_anon::remove_titles(name)?)
 }
 
 /// Keep the text from the first line containing any flag.
-#[gen_stub_pyfunction]
+#[cfg_attr(feature = "stub-gen", gen_stub_pyfunction)]
 #[pyfunction]
 fn cutoff_leading_text(text: &str, cutoff_flags: Vec<String>) -> String {
     let flags: Vec<&str> = cutoff_flags.iter().map(String::as_str).collect();
@@ -269,7 +270,7 @@ fn cutoff_leading_text(text: &str, cutoff_flags: Vec<String>) -> String {
 }
 
 /// Keep the text up to and including the first line containing any flag.
-#[gen_stub_pyfunction]
+#[cfg_attr(feature = "stub-gen", gen_stub_pyfunction)]
 #[pyfunction]
 fn cutoff_trailing_text(text: &str, cutoff_flags: Vec<String>) -> String {
     let flags: Vec<&str> = cutoff_flags.iter().map(String::as_str).collect();
@@ -277,42 +278,42 @@ fn cutoff_trailing_text(text: &str, cutoff_flags: Vec<String>) -> String {
 }
 
 /// Upper/title/lower-case `replacement` like `sample` (Python str semantics).
-#[gen_stub_pyfunction]
+#[cfg_attr(feature = "stub-gen", gen_stub_pyfunction)]
 #[pyfunction]
 fn preserve_case_like(sample: &str, replacement: &str) -> String {
     text_anon::preserve_case_like(sample, replacement)
 }
 
 /// Replace whole-word, case-insensitive occurrences of `name` by `surrogate`.
-#[gen_stub_pyfunction]
+#[cfg_attr(feature = "stub-gen", gen_stub_pyfunction)]
 #[pyfunction]
 fn replace_name(py: Python<'_>, text: String, name: String, surrogate: String) -> String {
     py.allow_threads(move || text_anon::replace_name(&text, &name, &surrogate))
 }
 
 /// Deterministic sha256-seeded shift of an ISO date within `[low, high]` days.
-#[gen_stub_pyfunction]
+#[cfg_attr(feature = "stub-gen", gen_stub_pyfunction)]
 #[pyfunction]
 fn shift_date_iso(iso: &str, low: i64, high: i64, seed: &str) -> NativeResult<Option<DateTuple>> {
     Ok(text_anon::shift_date_iso(iso, (low, high), seed)?.map(date_tuple))
 }
 
 /// Identify structured OCR overlays such as dates and device codes.
-#[gen_stub_pyfunction]
+#[cfg_attr(feature = "stub-gen", gen_stub_pyfunction)]
 #[pyfunction]
 fn has_structured_overlay(text: &str) -> NativeResult<bool> {
     Ok(patterns::has_structured_overlay(text)?)
 }
 
 /// Detect titles, ages or narrative words in a proposed patient name.
-#[gen_stub_pyfunction]
+#[cfg_attr(feature = "stub-gen", gen_stub_pyfunction)]
 #[pyfunction]
 fn has_disqualifying_name_tokens(text: &str) -> NativeResult<bool> {
     Ok(patterns::has_disqualifying_name_tokens(text)?)
 }
 
 /// Keep lowercase ASCII letters and digits as case identifier characters.
-#[gen_stub_pyfunction]
+#[cfg_attr(feature = "stub-gen", gen_stub_pyfunction)]
 #[pyfunction]
 fn compact_case_identifier(text: &str) -> String {
     text.chars()
@@ -321,7 +322,7 @@ fn compact_case_identifier(text: &str) -> String {
 }
 
 /// Whole-word runs of at least five decimal digits (`LONG_NUMBER_RE.findall`).
-#[gen_stub_pyfunction]
+#[cfg_attr(feature = "stub-gen", gen_stub_pyfunction)]
 #[pyfunction]
 fn long_numbers(text: &str) -> NativeResult<Vec<String>> {
     Ok(patterns::long_numbers(text)?)
@@ -330,14 +331,14 @@ fn long_numbers(text: &str) -> NativeResult<Vec<String>> {
 // ------------------------------------------------------------------- DICOM
 
 /// HMAC-SHA256 patient/UID pseudonyms with one-to-one mappings.
-#[gen_stub_pyclass]
+#[cfg_attr(feature = "stub-gen", gen_stub_pyclass)]
 #[pyclass(module = "lx_anonymizer._lx_anonymizer_native")]
 struct DicomPseudonymRegistry {
     inner: pseudonym::PseudonymRegistry,
 }
 
 /// Construct the native registry with the configured mappings.
-#[gen_stub_pyfunction]
+#[cfg_attr(feature = "stub-gen", gen_stub_pyfunction)]
 #[pyfunction]
 fn create_dicom_pseudonym_registry(
     secret: &Bound<'_, PyBytes>,
@@ -353,7 +354,7 @@ fn create_dicom_pseudonym_registry(
     })
 }
 
-#[gen_stub_pymethods]
+#[cfg_attr(feature = "stub-gen", gen_stub_pymethods)]
 #[pymethods]
 impl DicomPseudonymRegistry {
     /// `PAT_` + 32 hex digits for a stripped PatientID.
@@ -383,14 +384,14 @@ impl DicomPseudonymRegistry {
 }
 
 /// Parse and validate an `id_old,id_new` mapping CSV (Python csv semantics).
-#[gen_stub_pyfunction]
+#[cfg_attr(feature = "stub-gen", gen_stub_pyfunction)]
 #[pyfunction]
 fn parse_mapping_csv(text: &str) -> NativeResult<BTreeMap<String, String>> {
     Ok(mapping_csv::parse_mapping_csv(text)?)
 }
 
 /// Render mappings as an `id_old,id_new` CSV sorted by original.
-#[gen_stub_pyfunction]
+#[cfg_attr(feature = "stub-gen", gen_stub_pyfunction)]
 #[pyfunction]
 fn render_mapping_csv(mappings: BTreeMap<String, String>) -> String {
     mapping_csv::render_mapping_csv(&mappings)
@@ -399,28 +400,28 @@ fn render_mapping_csv(mappings: BTreeMap<String, String>) -> String {
 /// De-identification rule for one element: `delete`, `sequence`,
 /// `patient_id`, `patient_name`, `clear_person_name`, `uid`, `date`,
 /// `datetime`, `clear`, `free_text` or `keep`.
-#[gen_stub_pyfunction]
+#[cfg_attr(feature = "stub-gen", gen_stub_pyfunction)]
 #[pyfunction]
 fn dicom_element_rule(tag: u32, keyword: &str, vr: &str) -> &'static str {
     rules::element_rule(tag, keyword, vr).as_str()
 }
 
 /// Shift a DICOM `DA` value; unparseable dates become `""`.
-#[gen_stub_pyfunction]
+#[cfg_attr(feature = "stub-gen", gen_stub_pyfunction)]
 #[pyfunction]
 fn shift_dicom_date(value: &str, days: i64) -> NativeResult<String> {
     Ok(rules::shift_date_text(value, days)?)
 }
 
 /// Shift the date part of a DICOM `DT` value; invalid values become `""`.
-#[gen_stub_pyfunction]
+#[cfg_attr(feature = "stub-gen", gen_stub_pyfunction)]
 #[pyfunction]
 fn shift_dicom_datetime(value: &str, days: i64) -> NativeResult<String> {
     Ok(rules::shift_datetime_text(value, days)?)
 }
 
 /// Black pixel value for the stored bit depth and photometric interpretation.
-#[gen_stub_pyfunction]
+#[cfg_attr(feature = "stub-gen", gen_stub_pyfunction)]
 #[pyfunction]
 fn black_pixel_value(bits_stored: u32, signed: bool, monochrome1: bool) -> NativeResult<i64> {
     Ok(pixels::black_pixel_value(bits_stored, signed, monochrome1)?)

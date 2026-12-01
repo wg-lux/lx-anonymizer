@@ -16,34 +16,38 @@
 
 use std::fmt;
 
+#[cfg(not(feature = "stub-gen"))]
+use pyo3::create_exception as define_exception;
 use pyo3::exceptions::{PyRuntimeError, PyValueError};
 use pyo3::prelude::*;
+#[cfg(feature = "stub-gen")]
+use pyo3_stub_gen::create_exception as define_exception;
 
-pyo3_stub_gen::create_exception!(
+define_exception!(
     lx_anonymizer._lx_anonymizer_native,
     NativeValidationError,
     PyValueError,
     "A caller-supplied argument violates a native input invariant."
 );
-pyo3_stub_gen::create_exception!(
+define_exception!(
     lx_anonymizer._lx_anonymizer_native,
     NativeInvariantError,
     PyRuntimeError,
     "An internal native invariant was broken; this is a defect, never a caller error."
 );
-pyo3_stub_gen::create_exception!(
+define_exception!(
     lx_anonymizer._lx_anonymizer_native,
     NativeIntegrityError,
     PyRuntimeError,
     "Media, DICOM or an intermediate artifact is malformed, truncated or inconsistent."
 );
-pyo3_stub_gen::create_exception!(
+define_exception!(
     lx_anonymizer._lx_anonymizer_native,
     NativeProcessError,
     PyRuntimeError,
     "An owned FFmpeg/FFprobe process, pipe or temporary path failed or could not be cleaned up."
 );
-pyo3_stub_gen::create_exception!(
+define_exception!(
     lx_anonymizer._lx_anonymizer_native,
     NativeTimelineError,
     PyRuntimeError,

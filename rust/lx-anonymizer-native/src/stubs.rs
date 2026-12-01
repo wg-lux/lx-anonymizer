@@ -1,5 +1,5 @@
 //! Collects `#[gen_stub_*]` and [`native_stub!`] declarations into
-//! `lx_anonymizer/_lx_anonymizer_native.pyi` (run `cargo run --bin stub_gen`).
+//! `lx_anonymizer/_lx_anonymizer_native.pyi` (run `cargo run --features stub-gen --bin stub_gen`).
 //!
 //! Prefer `#[gen_stub_pyfunction]` / `#[gen_stub_pyclass]` /
 //! `#[gen_stub_pymethods]` on the binding itself. Declare a function with
@@ -11,9 +11,11 @@
 //! * `#[pyo3(signature = (...))]` with defaults: the generator drops every
 //!   parameter type. Prefer putting defaults in the Python facade instead.
 
+#[cfg(feature = "stub-gen")]
 pyo3_stub_gen::define_stub_info_gatherer!(stub_info);
 
 /// Build a stub type that is rendered verbatim and imports `modules`.
+#[cfg(feature = "stub-gen")]
 pub fn stub_type(name: &str, modules: &[&str]) -> pyo3_stub_gen::TypeInfo {
     let mut info = pyo3_stub_gen::TypeInfo::builtin(name);
     for module in modules {
@@ -46,6 +48,7 @@ macro_rules! native_stub {
         imports: [$($import:literal),* $(,)?],
         doc: $doc:literal $(,)?
     ) => {
+        #[cfg(feature = "stub-gen")]
         ::pyo3_stub_gen::inventory::submit! {
             ::pyo3_stub_gen::type_info::PyFunctionInfo {
                 name: $name,

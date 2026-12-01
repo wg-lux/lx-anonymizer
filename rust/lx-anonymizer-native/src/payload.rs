@@ -1,6 +1,7 @@
 //! Typed references to Python-owned values shared by native run-state bindings.
 
 use pyo3::{prelude::*, PyTypeCheck};
+#[cfg(feature = "stub-gen")]
 use pyo3_stub_gen::{PyStubType, TypeInfo};
 use std::marker::PhantomData;
 
@@ -9,6 +10,7 @@ use std::marker::PhantomData;
 pub(crate) struct Payload<T, C>(pub(crate) Py<T>, PhantomData<C>);
 
 pub(crate) trait PayloadContract {
+    #[cfg(feature = "stub-gen")]
     fn stub() -> TypeInfo;
 
     fn validate(_value: &Bound<'_, PyAny>) -> PyResult<()> {
@@ -22,6 +24,7 @@ impl<T, C> Payload<T, C> {
     }
 }
 
+#[cfg(feature = "stub-gen")]
 impl<T, C: PayloadContract> PyStubType for Payload<T, C> {
     fn type_output() -> TypeInfo {
         C::stub()
@@ -52,6 +55,7 @@ macro_rules! contract {
     ($name:ident, $annotation:literal $(, $import:literal)* $(;)?) => {
         pub(crate) struct $name;
         impl $crate::payload::PayloadContract for $name {
+            #[cfg(feature = "stub-gen")]
             fn stub() -> pyo3_stub_gen::TypeInfo {
                 $crate::stubs::stub_type($annotation, &[$($import),*])
             }
@@ -60,6 +64,7 @@ macro_rules! contract {
     ($name:ident, $module:literal => $class:literal) => {
         pub(crate) struct $name;
         impl $crate::payload::PayloadContract for $name {
+            #[cfg(feature = "stub-gen")]
             fn stub() -> pyo3_stub_gen::TypeInfo {
                 $crate::stubs::stub_type(concat!($module, ".", $class), &[$module])
             }
