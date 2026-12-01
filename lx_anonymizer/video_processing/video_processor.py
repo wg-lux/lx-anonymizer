@@ -1,25 +1,48 @@
+"""FFmpeg operations for masking, frame removal, pixel-format conversion and
+stream copying.
+
+Commands are built by the native video crate and run under one
+``VideoAttemptResources`` per call (``media_process``). Every method returns
+``True`` for a committed, non-empty candidate or raises; a failure never
+leaves a partial candidate behind.
+"""
+
 import logging
-import subprocess
-from pathlib import Path
 from collections.abc import Mapping
+from pathlib import Path
 
 from lx_dtypes.models.contracts.video_processing import VideoMaskConfig
 
-from lx_anonymizer.video_processing.ffmpeg_filters import build_frame_drop_filters
+from lx_anonymizer._lx_anonymizer_native import NativeProcessError
+from lx_anonymizer._native import native
 from lx_anonymizer.video_processing import video_utils
+from lx_anonymizer.video_processing.ffmpeg_filters import build_frame_drop_filters
+from lx_anonymizer.video_processing.media_process import (
+    encode_candidate,
+    run_media_command,
+    video_attempt,
+)
 from lx_anonymizer.video_processing.video_encoder import VideoEncoder
 
 logger = logging.getLogger(__name__)
 
+ENCODE_TIMEOUT_SECONDS = 3600.0
+EXTRACT_FRAMES_TIMEOUT_SECONDS = 3600.0
+_REENCODE_PIXEL_FORMAT_TAGS = ("10le", "422")
+
 
 class VideoProcessor:
-    """
-    Encapsulates FFmpeg operations for masking, frame removal,
-    pixel format conversion, and stream copying.
-    """
+    """Encapsulates FFmpeg operations for masking, frame removal,
+    pixel format conversion, and stream copying."""
 
     def __init__(self, encoder_component: VideoEncoder):
         self.encoder = encoder_component
+
+    def _encode(self, argv: list[str], output_video: Path, purpose: str) -> bool:
+        with video_attempt(output_video, purpose) as attempt:
+            output = attempt.claim_output(output_video, False)
+            encode_candidate(attempt, output, argv, ENCODE_TIMEOUT_SECONDS, None)
+        return True
 
     def stream_copy_video(
         self,
@@ -31,101 +54,22 @@ class VideoProcessor:
         if format_info is None:
             format_info = video_utils.detect_video_format(input_video)
 
-        try:
-            if bool(format_info.get("can_stream_copy", False)):
-                # The fastest possible path: no transcoding
-                cmd = [
-                    "ffmpeg",
-                    "-nostdin",
-                    "-y",
-                    "-i",
-                    str(input_video),
-                    "-c",
-                    "copy",
-                    "-an",
-                    "-avoid_negative_ts",
-                    "make_zero",
-                    str(output_video),
-                ]
-                logger.info("Performing pure stream copy (ultra-fast)")
-            else:
-                pixel_fmt = str(format_info.get("pixel_format", "unknown"))
-                # Handle specific high-depth formats that break most players
-                if any(x in pixel_fmt for x in ["10le", "422"]):
-                    return self._stream_copy_with_pixel_conversion(
-                        input_video, output_video
-                    )
+        if bool(format_info.get("can_stream_copy", False)):
+            logger.info("Performing pure stream copy (ultra-fast)")
+            argv = native.video_copy_argv("copy", input_video, output_video)
+            return self._encode(argv, output_video, "stream-copy")
 
-                # Default: Fast hardware-accelerated re-encode
-                encoder_args = self.encoder.build_encoder_cmd("fast")
-                cmd = [
-                    "ffmpeg",
-                    "-nostdin",
-                    "-y",
-                    "-i",
-                    str(input_video),
-                    *encoder_args,
-                    "-an",
-                    str(output_video),
-                ]
-                logger.info(
-                    f"Re-encoding video using {self.encoder.preferred_encoder['type']}"
-                )
+        pixel_format = str(format_info.get("pixel_format", "unknown"))
+        if any(tag in pixel_format for tag in _REENCODE_PIXEL_FORMAT_TAGS):
+            return self._stream_copy_with_pixel_conversion(input_video, output_video)
 
-            subprocess.run(cmd, capture_output=True, text=True, check=True)
-            return output_video.exists()
-        except Exception as e:
-            logger.error(f"Failed to copy/convert video: {e}")
-            return False
-
-    # ----------------------------
-    # Stream Copy & Conversion
-    # ----------------------------
-    def _pixel_conversion_fallback(
-        self, input_video: Path, output_video: Path, target_pixel_format: str
-    ) -> bool:
-        """
-        Fallback pixel format conversion using CPU encoding.
-
-        Args:
-            input_video: Source video path
-            output_video: Destination video path
-            target_pixel_format: Target pixel format
-
-        Returns:
-            True if conversion succeeded
-        """
-        try:
-            cmd = [
-                "ffmpeg",
-                "-nostdin",
-                "-y",
-                "-i",
-                str(input_video),
-                "-vf",
-                f"format={target_pixel_format}",
-                "-c:v",
-                "libx264",
-                "-preset",
-                "ultrafast",
-                "-crf",
-                "23",
-                "-an",
-                "-avoid_negative_ts",
-                "make_zero",
-                str(output_video),
-            ]
-
-            logger.info(
-                f"CPU fallback pixel conversion: {input_video} -> {output_video}"
-            )
-            subprocess.run(cmd, capture_output=True, text=True, check=True)
-
-            return output_video.exists() and output_video.stat().st_size > 0
-
-        except subprocess.CalledProcessError as e:
-            logger.error(f"CPU fallback pixel conversion failed: {e.stderr}")
-            return False
+        logger.info(
+            "Re-encoding video using %s", self.encoder.preferred_encoder["type"]
+        )
+        argv = native.video_reencode_argv(
+            input_video, self.encoder.build_encoder_cmd("fast"), output_video
+        )
+        return self._encode(argv, output_video, "reencode")
 
     def _stream_copy_with_pixel_conversion(
         self,
@@ -133,104 +77,57 @@ class VideoProcessor:
         output_video: Path,
         target_pixel_format: str = "yuv420p",
     ) -> bool:
-        """Fast conversion of the video pixel format with audio removed."""
+        """Pixel-format normalization; NVENC failure uses the named CPU fallback."""
+        argv = native.video_pixel_conversion_argv(
+            input_video,
+            output_video,
+            target_pixel_format,
+            self.encoder.build_encoder_cmd("balanced"),
+        )
         try:
-            # Use the encoder command builder from the video_encoder component
-            encoder_args = self.encoder.build_encoder_cmd("balanced")
+            return self._encode(argv, output_video, "pixel-convert")
+        except NativeProcessError:
+            if self.encoder.preferred_encoder["type"] != "nvenc":
+                raise
+            logger.warning("NVENC conversion failed; named CPU fallback conversion")
+        fallback = native.video_pixel_conversion_argv(
+            input_video, output_video, target_pixel_format, []
+        )
+        return self._encode(fallback, output_video, "pixel-convert-cpu")
 
-            cmd = [
-                "ffmpeg",
-                "-nostdin",
-                "-y",
-                "-i",
-                str(input_video),
-                "-vf",
-                f"format={target_pixel_format}",
-                *encoder_args,
-                "-an",
-                "-avoid_negative_ts",
-                "make_zero",
-                str(output_video),
-            ]
-
-            logger.info(
-                f"Normalizing pixel format using {self.encoder.preferred_encoder['type']}"
-            )
-            subprocess.run(cmd, capture_output=True, text=True, check=True)
-            return output_video.exists() and output_video.stat().st_size > 0
-
-        except subprocess.CalledProcessError:
-            if self.encoder.preferred_encoder["type"] == "nvenc":
-                logger.warning("NVENC conversion failed, falling back to CPU.")
-                return self._pixel_conversion_fallback(
-                    input_video, output_video, target_pixel_format
-                )
-            return False
-
-    # ----------------------------
-    # Mask Overlay
-    # ----------------------------
     def mask_video(
         self,
         input_video: Path,
         mask_config: Mapping[str, object],
         output_video: Path,
     ) -> bool:
-        """
-        Apply black mask outside ROI region.
-        """
-        try:
-            mask = VideoMaskConfig.model_validate(mask_config)
-            x, y = mask.x, mask.y
-            w, h = mask.width, mask.height
-            iw, ih = mask.image_width, mask.image_height
-            draw_boxes: list[str] = []
-            # left, right, top, bottom masks
-            if x > 0:
-                draw_boxes.append(f"drawbox=0:0:{x}:{ih}:color=black@1:t=fill")
-            if x + w < iw:
-                draw_boxes.append(
-                    f"drawbox={x + w}:0:{iw - (x + w)}:{ih}:color=black@1:t=fill"
-                )
-            if y > 0:
-                draw_boxes.append(f"drawbox={x}:0:{w}:{y}:color=black@1:t=fill")
-            if y + h < ih:
-                draw_boxes.append(
-                    f"drawbox={x}:{y + h}:{w}:{ih - (y + h)}:color=black@1:t=fill"
-                )
-
-            vf = ",".join(draw_boxes)
-            if not vf:
-                return self.stream_copy_video(input_video, output_video)
-
-            encoder_args = self.encoder.build_encoder_cmd("balanced")
-            cmd = [
-                "ffmpeg",
-                "-nostdin",
-                "-y",
-                "-i",
-                str(input_video),
-                "-vf",
-                vf,
-                *encoder_args,
-                "-an",
-                "-movflags",
-                "+faststart",
-                str(output_video),
-            ]
-            logger.debug("Masking ffmpeg command: %s", " ".join(cmd))
-            subprocess.run(cmd, capture_output=True, text=True, check=True)
-            return output_video.exists() and output_video.stat().st_size > 0
-        except Exception as e:
-            logger.error(f"Masking failed: {e}")
-            return False
+        """Apply black mask outside ROI region."""
+        mask = VideoMaskConfig.model_validate(mask_config)
+        video_filter = native.video_processor_mask_filter(
+            (
+                mask.x,
+                mask.y,
+                mask.width,
+                mask.height,
+                mask.image_width,
+                mask.image_height,
+            )
+        )
+        if video_filter is None:
+            return self.stream_copy_video(input_video, output_video)
+        argv = native.video_processor_mask_argv(
+            input_video,
+            video_filter,
+            self.encoder.build_encoder_cmd("balanced"),
+            output_video,
+        )
+        logger.debug("Masking ffmpeg command: %s", " ".join(argv))
+        return self._encode(argv, output_video, "mask")
 
     def frame_removal(
         self, input_video: Path, frames_to_remove: list[int], output_video: Path
     ) -> bool:
-        """
-        Remove specified frames from the video without dumping all frames to disk.
-        """
+        """Remove specified frames from the video without dumping all frames to disk."""
         return self.remove_frames_streaming(input_video, frames_to_remove, output_video)
 
     def extract_frames(
@@ -238,23 +135,10 @@ class VideoProcessor:
     ) -> list[Path]:
         """Dumps high-quality PNGs for OCR processing."""
         output_dir.mkdir(parents=True, exist_ok=True)
-        cmd = [
-            "ffmpeg",
-            "-nostdin",
-            "-y",
-            "-i",
-            str(video_path),
-            "-vf",
-            f"fps={fps}",
-            "-compression_level",
-            "0",
-            "-pix_fmt",
-            "rgb24",
-            "-an",
-            str(output_dir / "frame_%04d.png"),
-        ]
-
-        subprocess.run(cmd, capture_output=True, check=True)
+        run_media_command(
+            native.video_extract_frames_argv(video_path, output_dir, fps),
+            EXTRACT_FRAMES_TIMEOUT_SECONDS,
+        )
         return sorted(output_dir.glob("frame_*.png"))
 
     def remove_frames_streaming(
@@ -264,34 +148,14 @@ class VideoProcessor:
         if not frames:
             return self.stream_copy_video(input_video, output_video)
 
-        try:
-            frame_rate = video_utils.detect_video_frame_rate(input_video)
-            filters = build_frame_drop_filters(frames, frame_rate)
-            encoder_args = self.encoder.build_encoder_cmd("balanced")
-
-            cmd = [
-                "ffmpeg",
-                "-nostdin",
-                "-y",
-                "-copyts",
-                "-i",
-                str(input_video),
-                "-vf",
-                filters.video_filter,
-                *encoder_args,
-                *video_utils.timestamp_preserving_output_args(input_video),
-                "-an",
-                "-movflags",
-                "+faststart",
-                str(output_video),
-            ]
-
-            logger.debug("Frame-removal ffmpeg command: %s", " ".join(cmd))
-            subprocess.run(cmd, capture_output=True, text=True, check=True)
-            return output_video.exists() and output_video.stat().st_size > 0
-        except subprocess.CalledProcessError as e:
-            logger.error(f"Streaming frame removal failed: {e.stderr}")
-            return False
-        except ValueError as e:
-            logger.error(f"Invalid frame removal input: {e}")
-            return False
+        frame_rate = video_utils.detect_video_frame_rate(input_video)
+        filters = build_frame_drop_filters(frames, frame_rate)
+        argv = native.video_processor_remove_frames_argv(
+            input_video,
+            filters.video_filter,
+            self.encoder.build_encoder_cmd("balanced"),
+            video_utils.timestamp_preserving_output_args(input_video),
+            output_video,
+        )
+        logger.debug("Frame-removal ffmpeg command: %s", " ".join(argv))
+        return self._encode(argv, output_video, "remove-frames")

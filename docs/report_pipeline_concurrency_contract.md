@@ -123,8 +123,12 @@ Sensitivität in der Provenienz kennzeichnen.
 ## Parallelitätsmodell
 
 Ein `ReportReader`-Objekt ist einem Aufruf oder Worker zugeordnet und wird
-nicht gleichzeitig aus mehreren Threads verwendet. Konfiguration wird beim
-Aufruf in ein unveränderliches Modell normalisiert.
+nicht gleichzeitig aus mehreren Threads verwendet. Der Reader weist
+überlappende Aufrufe seiner Verarbeitungsmethoden zurück. Jeder Bericht
+erhält ein neues natives `ReportReaderRunState`-Objekt für sensitive
+Metadaten und Extraktionsnachweise. Das Objekt hält validierte Python-Modelle
+per Referenz. Konfiguration wird beim Aufruf in ein unveränderliches Modell
+normalisiert.
 
 Verboten sind aufrufübergreifende veränderliche Modulzustände für:
 

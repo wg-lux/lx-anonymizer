@@ -7,7 +7,7 @@ from lx_dtypes.models.meta.ReportMeta import ReportProcessRequest, ReportReaderF
 from lx_dtypes.models.meta.VideoMeta import FrameCleanerAccumulatedMeta
 
 from lx_anonymizer.anonymization.text_anonymizer import anonymize_text
-from lx_anonymizer.frame_cleaner import FrameCleaner
+from lx_anonymizer.frame_cleaner import FrameCleaner, FrameCleanerSamplingProfile
 from lx_anonymizer.llm.llm_extractor import LLMMetadataExtractor
 from lx_anonymizer.ner.frame_metadata_extractor import FrameMetadataExtractor
 from lx_anonymizer.ner.spacy_extractor import PatientDataExtractor
@@ -59,12 +59,35 @@ def _frame_cleaner_stub() -> FrameCleaner:
         FrameMetadataExtractor,
         _FrameMetadataExtractorStub(),
     )
-    fc.sensitive_meta = SensitiveMeta()
+    fc.sampling_profile = FrameCleanerSamplingProfile.from_quality_profile("balanced")
+    fc._reset_run_state()  # pyright: ignore[reportPrivateUsage]
     return fc
+
+
+@pytest.mark.parametrize(
+    ("key", "value", "source", "expected"),
+    [
+        ("last_name", "Müller", "Patientin Müller", True),
+        ("last_name", "Müller-Schmidt", "Müller Schmidt", True),
+        ("last_name", "Müller", "Müllerberg", False),
+        ("last_name", "Dr. Müller", "Dr. Müller", False),
+        ("first_name", "Befund", "Befund", False),
+        ("casenumber", "A 15702/2024", "Fall a15702 / 2024", True),
+        ("casenumber", "15703/2024", "Fall a15702 / 2024", False),
+    ],
+)
+def test_llm_metadata_candidate_matches_ocr_source(
+    key: str, value: str, source: str, expected: bool
+) -> None:
+    cleaner = _frame_cleaner_stub()
+    assert cleaner._llm_candidate_value_is_valid(  # pyright: ignore[reportPrivateUsage]
+        key, value, source
+    ) is expected
 
 
 def _report_reader_stub() -> ReportReader:
     rr = ReportReader.__new__(ReportReader)
+    rr._reset_run_state()  # pyright: ignore[reportPrivateUsage]
     rr.flags = ReportReaderFlags(
         endoscope_info_line="scope",
         cut_off_below=[],

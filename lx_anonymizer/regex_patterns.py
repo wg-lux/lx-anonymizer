@@ -13,8 +13,6 @@ GERMAN_WORD_RE: Final[Pattern[str]] = re.compile(rf"[{GERMAN_WORD_CHARS}]{{2,}}"
 REPEATED_CHAR_RE: Final[Pattern[str]] = re.compile(r"(.)\1{3,}")
 MULTISPACE_RE: Final[Pattern[str]] = re.compile(r"\s+")
 MULTISPACE_2PLUS_RE: Final[Pattern[str]] = re.compile(r"\s{2,}")
-NON_ALNUM_COMPACT_RE: Final[Pattern[str]] = re.compile(r"[^a-z0-9]")
-NON_ALNUM_SPACE_RE: Final[Pattern[str]] = re.compile(r"[^a-z0-9]")
 NON_DIGIT_RE: Final[Pattern[str]] = re.compile(r"\D")
 
 DATE_8_DIGIT_RE: Final[Pattern[str]] = re.compile(r"\d{8}")
@@ -35,17 +33,6 @@ COMPACT_CODE_PATTERN: Final[str] = r"\b[A-Z]\s*\d{5,}\b|\b[A-Z]\d{5,}\b"
 DEVICE_ID_PATTERN: Final[str] = r"\d{8,}"
 RATIO_PATTERN: Final[str] = r"\b\d+(?:[.,]\d+)?/\d+(?:[.,]\d+)?\b"
 
-STRUCTURED_OVERLAY_PATTERNS: Final[tuple[str, ...]] = (
-    TIME_OVERLAY_PATTERN,
-    DATE_OVERLAY_PATTERN,
-    CASE_OVERLAY_PATTERN,
-    COMPACT_CODE_PATTERN,
-    DEVICE_ID_PATTERN,
-    RATIO_PATTERN,
-)
-STRUCTURED_OVERLAY_RE: Final[Pattern[str]] = re.compile(
-    "|".join(f"(?:{pattern})" for pattern in STRUCTURED_OVERLAY_PATTERNS)
-)
 STRUCTURED_OVERLAY_LOOSE_RE: Final[Pattern[str]] = re.compile(
     "|".join(
         f"(?:{pattern})"
@@ -67,18 +54,6 @@ EXAMINATION_LINE_RE: Final[Pattern[str]] = re.compile(
 )
 REPORT_ENTRY_DATE_RE: Final[Pattern[str]] = re.compile(
     r"Eingang am:\s*(\d{2}\.\d{2}\.\d{4})"
-)
-
-LLM_TITLE_TOKEN_RE: Final[Pattern[str]] = re.compile(
-    r"\b(?:herrn?|frau|Herr||fru|monsieur|madame|dr\.?|prof\.?|professor|ing\.?)\b",
-    re.IGNORECASE,
-)
-LLM_AGE_TOKEN_RE: Final[Pattern[str]] = re.compile(
-    r"\b\d{1,3}\s*jahre?\b", re.IGNORECASE
-)
-LLM_NARRATIVE_TOKEN_RE: Final[Pattern[str]] = re.compile(
-    r"\b(?:befund|patient|screening|beschwerden|koloskopie|gastroskopie)\b",
-    re.IGNORECASE,
 )
 
 MEDICAL_QUALITY_PATTERNS: Final[tuple[Pattern[str], ...]] = (

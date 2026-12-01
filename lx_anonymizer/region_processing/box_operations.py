@@ -1,9 +1,7 @@
 """
 Box Operations
 
-Pixel-corner box geometry ``(x1, y1, x2, y2)``. Everything except
-``fill_boxes`` (ported in a later phase) and ``make_box_from_name`` (OpenCV
-font metrics) is a thin facade over the native extension, which validates its
+Pixel-corner box geometry ``(x1, y1, x2, y2)``. ``make_box_from_name`` uses OpenCV font metrics. The other functions are facades over the native extension, which validates its
 input and raises ``NativeValidationError`` (a ``ValueError``) on violations.
 """
 
@@ -42,25 +40,7 @@ def fill_boxes(
     supported. Coordinates are clipped to the image boundary; malformed or
     wholly out-of-bounds boxes fail loudly.
     """
-    if image.ndim not in (2, 3):
-        raise ValueError(f"image must be 2D or channel-last 3D, got {image.shape}")
-    height, width = int(image.shape[0]), int(image.shape[1])
-    if height < 1 or width < 1:
-        raise ValueError("image dimensions must be positive")
-
-    filled = image.copy()
-    for box in boxes:
-        x1, y1, x2, y2 = box
-        if x2 <= x1 or y2 <= y1:
-            raise ValueError(f"invalid box: {box}")
-        clipped_x1 = max(0, x1)
-        clipped_y1 = max(0, y1)
-        clipped_x2 = min(width, x2)
-        clipped_y2 = min(height, y2)
-        if clipped_x2 <= clipped_x1 or clipped_y2 <= clipped_y1:
-            raise ValueError(f"box is outside image bounds: {box}")
-        filled[clipped_y1:clipped_y2, clipped_x1:clipped_x2, ...] = fill_value
-    return filled
+    return native.fill_boxes_native(image, boxes, fill_value)
 
 
 def filter_empty_boxes(

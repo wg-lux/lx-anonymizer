@@ -29,6 +29,8 @@ files:
   purpose: ErrorKind, NativeError, NativeResult, IntoPyResult and the Native*Error Python classes
 - path: lx-anonymizer-native/src/capabilities.rs
   purpose: NativeCapability aggregation, native_capabilities, native_capability_contracts, ABI version
+- path: lx-anonymizer-native/src/payload.rs
+  purpose: Validated Python references for native per-invocation state
 - path: lx-anonymizer-native/src/stubs.rs
   purpose: Stub info gatherer and native_stub! for numpy or otherwise weakly typed signatures
 - path: crates/lx-geometry
@@ -42,7 +44,11 @@ files:
 - path: lx-anonymizer-native/src/bind_imaging.rs
   purpose: Imaging bindings
 - path: lx-anonymizer-native/src/bind_video.rs
-  purpose: Video process bindings
+  purpose: FFmpeg planning and process ownership bindings
+- path: lx-anonymizer-native/src/bind_frame_state.rs
+  purpose: Typed FrameCleaner run state
+- path: lx-anonymizer-native/src/bind_report.rs
+  purpose: Typed ReportReader run state
 - path: lx-anonymizer-native/src/bind_dicom_text.rs
   purpose: DICOM and text redaction bindings
 dependencies:

@@ -9,6 +9,7 @@ from lx_dtypes.models.contracts.video_processing import VideoMaskConfig
 from lx_anonymizer.anonymization import masking as masking_module
 from lx_anonymizer.anonymization.masking import MaskApplication, MaskMode
 from lx_anonymizer.video_processing.video_encoder import VideoEncoder
+from tests.media_tool_fakes import patch_owned_encoder
 
 
 def _disable_nvenc(self: VideoEncoder) -> bool:
@@ -135,7 +136,7 @@ def test_mask_video_streaming_preserves_dimensions_by_default(
             return {"width": 1920, "height": 1080}
         return {"width": 1920, "height": 1080}
 
-    monkeypatch.setattr(masking_module.subprocess, "run", fake_run)
+    patch_owned_encoder(monkeypatch, fake_run)
     monkeypatch.setattr(masking_module.video_utils, "detect_video_format", fake_detect)
 
     mask_config = _legacy_mask_config(x=551, y=1, width=1500, height=1081)
@@ -199,7 +200,7 @@ def test_mask_video_streaming_creates_output_parent(
             return {"width": 1920, "height": 1080}
         return {"width": 1920, "height": 1080}
 
-    monkeypatch.setattr(masking_module.subprocess, "run", fake_run)
+    patch_owned_encoder(monkeypatch, fake_run)
     monkeypatch.setattr(masking_module.video_utils, "detect_video_format", fake_detect)
 
     ok = mask_app.mask_video_streaming(input_video, _mask_config(), output_video)
@@ -234,7 +235,7 @@ def test_mask_video_streaming_crop_mode_keeps_legacy_behavior(
             return {"width": 1920, "height": 1080}
         return {"width": 1368, "height": 1078}
 
-    monkeypatch.setattr(masking_module.subprocess, "run", fake_run)
+    patch_owned_encoder(monkeypatch, fake_run)
     monkeypatch.setattr(masking_module.video_utils, "detect_video_format", fake_detect)
 
     mask_config = _legacy_mask_config(x=551, y=1, width=1500, height=1081)
@@ -276,7 +277,7 @@ def test_mask_video_streaming_scales_mask_for_small_input(
             return {"width": 480, "height": 270}
         return {"width": 480, "height": 270}
 
-    monkeypatch.setattr(masking_module.subprocess, "run", fake_run)
+    patch_owned_encoder(monkeypatch, fake_run)
     monkeypatch.setattr(masking_module.video_utils, "detect_video_format", fake_detect)
 
     mask_config = _legacy_mask_config()
@@ -316,7 +317,7 @@ def test_backfill_preserved_dimensions_repairs_cropped_output(
             return {"width": 1350, "height": 1080}
         return {"width": 1920, "height": 1080}
 
-    monkeypatch.setattr(masking_module.subprocess, "run", fake_run)
+    patch_owned_encoder(monkeypatch, fake_run)
     monkeypatch.setattr(masking_module.video_utils, "detect_video_format", fake_detect)
 
     result = mask_app.backfill_preserved_dimensions(

@@ -1,21 +1,30 @@
+"""Video half of ``FrameCleaner``: decoding for OCR and frame removal.
+
+``_iter_video`` decodes with OpenCV for the analysis loop. Frame removal is a
+thin facade: the native video crate builds the commands and one
+``VideoAttemptResources`` per call owns the FFmpeg process group, the filter
+script and the candidate. With ``VideoExecutionHooks`` the host executes the
+library-built command. Failures raise and remove the partial candidate.
+"""
+
 import logging
 import math
-import subprocess
-import tempfile
-from collections.abc import Callable, Mapping
+import time
+from collections.abc import Callable, Iterator, Mapping
 from pathlib import Path
+from subprocess import CalledProcessError
 from typing import Optional, Protocol, cast
-from collections.abc import Iterator
 
 import cv2
 import numpy as np
 from lx_dtypes.models.contracts.video_processing import VideoEncoderConfig
-from lx_dtypes.models.meta.VideoMeta import (
-    FrameRemovalFilterArgs,
-    FrameRemovalPlan,
-    VideoRoiBox,
-)
+from lx_dtypes.models.meta.VideoMeta import FrameRemovalPlan, VideoRoiBox
 
+from lx_anonymizer._lx_anonymizer_native import (
+    NativeProcessError,
+    VideoAttemptResources,
+)
+from lx_anonymizer._native import native
 from lx_anonymizer.config import settings
 from lx_anonymizer.runtime_types import VideoExecutionHooks
 from lx_anonymizer.utils.roi_normalization import normalize_roi_keys
@@ -25,6 +34,10 @@ from lx_anonymizer.video_processing.ffmpeg_filters import (
 )
 from lx_anonymizer.video_processing.ffmpeg_filters import (
     frame_ranges as build_frame_ranges,
+)
+from lx_anonymizer.video_processing.media_process import (
+    encode_candidate,
+    video_attempt,
 )
 from lx_anonymizer.video_processing.video_encoder import VideoEncoder
 from lx_anonymizer.video_processing.video_processor import VideoProcessor
@@ -65,6 +78,12 @@ class FrameCleanerVideoMixin:
         total_frames: Optional[int] = None,
         use_named_pipe: bool = True,
     ) -> bool:
+        """Remove frames into an attempt-owned candidate; ``True`` or raise.
+
+        The whole phase is bounded by the plan's FFmpeg timeout. When the
+        primary encode fails, the named, logged CPU fallback reruns with the
+        same frame-drop filter in the remaining time.
+        """
         if self.execution_hooks is not None and not frames_to_remove:
             raise ValueError("Frame removal requires at least one selected frame")
         plan = self._build_frame_removal_plan(
@@ -74,47 +93,75 @@ class FrameCleanerVideoMixin:
             total_frames=total_frames,
             use_named_pipe=use_named_pipe,
         )
-        filters = FrameRemovalFilterArgs()
+        if not plan.frames_to_remove:
+            logger.info("No frames to remove, using stream copy")
+            return self.video_processor.stream_copy_video(
+                plan.original_video, plan.output_video
+            )
+        if plan.should_use_named_pipe:
+            logger.debug("Named-pipe frame removal requested; using one owned encoder")
 
-        try:
-            if not plan.frames_to_remove:
-                logger.info("No frames to remove, using stream copy")
-                return self.video_processor.stream_copy_video(
-                    plan.original_video,
-                    plan.output_video,
-                )
-
-            filters = self._remove_frames_streaming_impl(plan)
-            return self._verify_video_output(plan.output_video)
-
-        except subprocess.CalledProcessError as exc:
-            return self._handle_frame_removal_process_error(plan, filters, exc)
-
-        except subprocess.TimeoutExpired as exc:
-            logger.error("Streaming frame removal timed out after %ss", exc.timeout)
-            return False
-
-        except Exception as exc:
-            logger.error("Streaming frame removal error: %s", exc)
-            return False
-
-        finally:
-            self._cleanup_filter_scripts(filters.filter_script_paths)
-
-    def _remove_frames_streaming_impl(
-        self,
-        plan: FrameRemovalPlan,
-    ) -> FrameRemovalFilterArgs:
         logger.info(
-            "Removing %d frames using streaming method",
-            len(plan.frames_to_remove),
+            "Removing %d frames using streaming method", len(plan.frames_to_remove)
         )
-        filters = self._build_frame_removal_filters(
-            plan.original_video,
-            plan.frames_to_remove,
+        started = time.monotonic()
+        frame_rate = video_utils.detect_video_frame_rate(plan.original_video)
+        video_filter = build_frame_drop_filters(
+            plan.frames_to_remove, frame_rate
+        ).video_filter
+        timestamp_args = video_utils.timestamp_preserving_output_args(
+            plan.original_video
         )
-        self._execute_frame_removal(plan=plan, filters=filters)
-        return filters
+        with video_attempt(plan.output_video, "remove-frames") as attempt:
+            filter_kind, filter_value = self._filter_argument(attempt, video_filter)
+            output = attempt.claim_output(plan.output_video, False)
+            primary = native.video_frame_removal_argv(
+                filter_kind,
+                filter_value,
+                plan.original_video,
+                self.build_encoder_cmd("balanced"),
+                timestamp_args,
+                plan.output_video,
+                False,
+            )
+            logger.info(
+                "Direct frame removal processing using %s", self.preferred_encoder.type
+            )
+            try:
+                encode_candidate(
+                    attempt, output, primary, plan.ffmpeg_timeout, self.execution_hooks
+                )
+                return True
+            except (NativeProcessError, CalledProcessError) as error:
+                remaining = plan.ffmpeg_timeout - (time.monotonic() - started)
+                if remaining <= 0:
+                    raise
+                logger.warning(
+                    "Frame removal failed (%s); named CPU fallback without audio",
+                    type(error).__name__,
+                )
+            attempt.discard_output(output)
+            output = attempt.claim_output(plan.output_video, False)
+            fallback = native.video_frame_removal_argv(
+                filter_kind,
+                filter_value,
+                plan.original_video,
+                self.build_encoder_cmd("fast", fallback=True),
+                timestamp_args,
+                plan.output_video,
+                True,
+            )
+            encode_candidate(attempt, output, fallback, remaining, self.execution_hooks)
+            logger.info("Successfully removed frames without audio using CPU fallback")
+        return True
+
+    @staticmethod
+    def _filter_argument(
+        attempt: VideoAttemptResources, video_filter: str
+    ) -> tuple[str, str]:
+        if native.video_needs_filter_script(video_filter):
+            return "script", attempt.write_filter_script(video_filter)
+        return "inline", video_filter
 
     @staticmethod
     def _build_frame_removal_plan(
@@ -131,316 +178,10 @@ class FrameCleanerVideoMixin:
             output_video=output_video,
             total_frames=total_frames,
             use_named_pipe=use_named_pipe,
-            ffmpeg_timeout=max(10, int(getattr(settings, "LLM_TIMEOUT", 30)) * 10),
+            ffmpeg_timeout=native.video_frame_removal_timeout_seconds(
+                int(settings.LLM_TIMEOUT)
+            ),
         )
-
-    def _build_frame_removal_filters(
-        self, original_video: Path, frames_to_remove: list[int]
-    ) -> FrameRemovalFilterArgs:
-        frame_rate = video_utils.detect_video_frame_rate(original_video)
-        video_filter = build_frame_drop_filters(
-            frames_to_remove, frame_rate
-        ).video_filter
-        vf_args, filter_script_paths = self._build_filter_args(video_filter)
-        return FrameRemovalFilterArgs(
-            vf_args=vf_args,
-            af_args=[],
-            filter_script_paths=filter_script_paths,
-        )
-
-    def _execute_frame_removal(
-        self,
-        *,
-        plan: FrameRemovalPlan,
-        filters: FrameRemovalFilterArgs,
-    ) -> None:
-        if plan.should_use_named_pipe:
-            logger.debug(
-                "Named-pipe frame removal requested; using single-process ffmpeg"
-            )
-
-        self._remove_frames_direct(
-            original_video=plan.original_video,
-            output_video=plan.output_video,
-            vf_args=filters.vf_args,
-            ffmpeg_timeout=plan.ffmpeg_timeout,
-        )
-
-    def _handle_frame_removal_process_error(
-        self,
-        plan: FrameRemovalPlan,
-        filters: FrameRemovalFilterArgs,
-        exc: subprocess.CalledProcessError,
-    ) -> bool:
-        logger.error("Streaming frame removal failed: %s", exc.stderr)
-        return self._remove_frames_cpu_fallback(
-            original_video=plan.original_video,
-            output_video=plan.output_video,
-            vf_args=filters.vf_args,
-            ffmpeg_timeout=plan.ffmpeg_timeout,
-        )
-
-    @staticmethod
-    def _cleanup_filter_scripts(filter_script_paths: list[Path]) -> None:
-        for script_path in filter_script_paths:
-            try:
-                script_path.unlink(missing_ok=True)
-            except OSError:
-                logger.debug("Could not remove temporary filter script %s", script_path)
-
-    def _remove_frames_via_named_pipe(
-        self,
-        original_video: Path,
-        output_video: Path,
-        vf_args: list[str],
-        ffmpeg_timeout: int,
-    ) -> None:
-        """
-        Remove frames via a named-pipe streaming pipeline:
-        filter -> mkv pipe -> stream copy to final output.
-        """
-        with video_utils.named_pipe() as pipe_path:
-            filter_proc: Optional[subprocess.Popen[bytes]] = None
-            try:
-                filter_cmd = self._named_pipe_filter_cmd(
-                    original_video=original_video,
-                    pipe_path=pipe_path,
-                    vf_args=vf_args,
-                )
-                copy_cmd = self._named_pipe_copy_cmd(
-                    pipe_path=pipe_path,
-                    output_video=output_video,
-                )
-
-                self._log_named_pipe_commands(filter_cmd, copy_cmd)
-                filter_proc = self._start_filter_process(filter_cmd)
-                self._run_checked(copy_cmd, ffmpeg_timeout)
-                self._wait_checked(filter_proc, filter_cmd, ffmpeg_timeout)
-
-            except subprocess.TimeoutExpired as exc:
-                logger.error(
-                    "Named-pipe frame removal timed out after %ss", exc.timeout
-                )
-                raise
-            finally:
-                self._terminate_filter_process(filter_proc)
-
-    @staticmethod
-    def _named_pipe_filter_cmd(
-        *,
-        original_video: Path,
-        pipe_path: Path,
-        vf_args: list[str],
-    ) -> list[str]:
-        cmd = [
-            "ffmpeg",
-            "-nostdin",
-            "-y",
-            "-i",
-            str(original_video),
-            *vf_args,
-            "-an",
-        ]
-        cmd.extend(["-f", "matroska", str(pipe_path)])
-        return cmd
-
-    @staticmethod
-    def _named_pipe_copy_cmd(*, pipe_path: Path, output_video: Path) -> list[str]:
-        return [
-            "ffmpeg",
-            "-nostdin",
-            "-y",
-            "-fflags",
-            "nobuffer",
-            "-i",
-            str(pipe_path),
-            "-c",
-            "copy",
-            "-an",
-            "-movflags",
-            "+faststart",
-            str(output_video),
-        ]
-
-    @staticmethod
-    def _log_named_pipe_commands(filter_cmd: list[str], copy_cmd: list[str]) -> None:
-        logger.info("Using named pipe for frame removal streaming (MKV container)")
-        logger.debug("Filter command with -nostdin: %s", " ".join(filter_cmd))
-        logger.debug("Copy command with -nostdin: %s", " ".join(copy_cmd))
-
-    @staticmethod
-    def _start_filter_process(filter_cmd: list[str]) -> subprocess.Popen[bytes]:
-        return subprocess.Popen(
-            filter_cmd,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-        )
-
-    def _run_checked(
-        self, cmd: list[str], timeout: int
-    ) -> subprocess.CompletedProcess[str]:
-        if self.execution_hooks is not None:
-            return self.execution_hooks.run_encoder(cmd)
-        result = subprocess.run(
-            cmd,
-            capture_output=True,
-            text=True,
-            check=False,
-            timeout=timeout,
-        )
-        if result.returncode != 0:
-            raise subprocess.CalledProcessError(
-                result.returncode,
-                cmd,
-                output=result.stdout,
-                stderr=result.stderr,
-            )
-        return result
-
-    @staticmethod
-    def _wait_checked(
-        process: subprocess.Popen[bytes],
-        cmd: list[str],
-        timeout: int,
-    ) -> None:
-        return_code = process.wait(timeout=timeout)
-        if return_code != 0:
-            raise subprocess.CalledProcessError(return_code, cmd)
-        logger.debug("Streaming frame removal completed via named pipe")
-
-    @staticmethod
-    def _terminate_filter_process(
-        filter_proc: Optional[subprocess.Popen[bytes]],
-    ) -> None:
-        if filter_proc is None or filter_proc.poll() is not None:
-            return
-        filter_proc.terminate()
-        try:
-            filter_proc.wait(timeout=10)
-        except subprocess.TimeoutExpired:
-            filter_proc.kill()
-            filter_proc.wait(timeout=10)
-
-    def _remove_frames_direct(
-        self,
-        original_video: Path,
-        output_video: Path,
-        vf_args: list[str],
-        ffmpeg_timeout: int,
-    ) -> None:
-        """
-        Remove frames via direct ffmpeg processing.
-        """
-        cmd = self._direct_frame_removal_cmd(
-            original_video=original_video,
-            output_video=output_video,
-            vf_args=vf_args,
-        )
-
-        logger.info(
-            "Direct frame removal processing using %s",
-            self.preferred_encoder.type,
-        )
-        logger.debug("FFmpeg command with -nostdin: %s", " ".join(cmd))
-
-        result = self._run_checked(cmd, ffmpeg_timeout)
-        logger.debug("Direct frame removal output: %s", result.stderr)
-
-    def _direct_frame_removal_cmd(
-        self,
-        *,
-        original_video: Path,
-        output_video: Path,
-        vf_args: list[str],
-    ) -> list[str]:
-        encoder_args = self.build_encoder_cmd("balanced")
-        cmd = [
-            "ffmpeg",
-            "-nostdin",
-            "-y",
-            "-copyts",
-            "-i",
-            str(original_video),
-            *vf_args,
-            "-an",
-        ]
-        cmd.extend(
-            [
-                *encoder_args,
-                *video_utils.timestamp_preserving_output_args(original_video),
-                "-movflags",
-                "+faststart",
-                str(output_video),
-            ]
-        )
-        return cmd
-
-    def _remove_frames_cpu_fallback(
-        self,
-        original_video: Path,
-        output_video: Path,
-        vf_args: list[str],
-        ffmpeg_timeout: int,
-    ) -> bool:
-        """
-        Retry frame removal without audio using CPU fallback.
-        """
-        try:
-            logger.warning(
-                "Retrying frame removal without audio processing using CPU..."
-            )
-            cmd_no_audio = self._cpu_fallback_frame_removal_cmd(
-                original_video=original_video,
-                output_video=output_video,
-                vf_args=vf_args,
-            )
-            self._run_checked(cmd_no_audio, ffmpeg_timeout)
-
-            logger.info("Successfully removed frames without audio using CPU fallback")
-            return self._verify_video_output(output_video)
-
-        except subprocess.TimeoutExpired as exc:
-            logger.error(
-                "Frame removal CPU fallback timed out after %ss",
-                exc.timeout,
-            )
-            return False
-        except subprocess.CalledProcessError as exc:
-            logger.error(
-                "Frame removal CPU fallback also failed: %s",
-                exc.stderr,
-            )
-            return False
-
-    def _cpu_fallback_frame_removal_cmd(
-        self,
-        *,
-        original_video: Path,
-        output_video: Path,
-        vf_args: list[str],
-    ) -> list[str]:
-        return [
-            "ffmpeg",
-            "-nostdin",
-            "-y",
-            "-copyts",
-            "-i",
-            str(original_video),
-            *vf_args,
-            "-an",
-            *self.build_encoder_cmd("fast", fallback=True),
-            *video_utils.timestamp_preserving_output_args(original_video),
-            str(output_video),
-        ]
-
-    @staticmethod
-    def _verify_video_output(output_video: Path) -> bool:
-        if output_video.exists() and output_video.stat().st_size > 0:
-            logger.info("Successfully removed frames: %s", output_video)
-            return True
-
-        logger.error("Frame removal output is empty or missing")
-        return False
 
     def _iter_video(
         self, video_path: Path, total_frames: int
@@ -483,22 +224,6 @@ class FrameCleanerVideoMixin:
     def _frame_ranges(indices: list[int]) -> list[tuple[int, int]]:
         return build_frame_ranges(indices)
 
-    def _build_filter_args(self, video_filter: str) -> tuple[list[str], list[Path]]:
-        if len(video_filter) < 8000:
-            return ["-vf", video_filter], []
-
-        vf_script = self._write_filter_script(video_filter, "vf")
-        return ["-filter_script:v", str(vf_script)], [vf_script]
-
-    @staticmethod
-    def _write_filter_script(content: str, prefix: str) -> Path:
-        with tempfile.NamedTemporaryFile(
-            mode="w", suffix=f".{prefix}.ffscript", delete=False, encoding="utf-8"
-        ) as tmp:
-            tmp.write(content)
-            tmp.flush()
-            return Path(tmp.name)
-
     def _validate_roi(self, roi: Mapping[str, object]) -> bool:
         if not isinstance(roi, dict):
             return False
@@ -507,30 +232,16 @@ class FrameCleanerVideoMixin:
         if not normalized:
             return False
 
-        roi = cast(dict[str, int], normalized)
-
         try:
-            roi_box = VideoRoiBox.model_validate(roi)
-
-            if any(
-                val < 0 for val in [roi_box.x, roi_box.y, roi_box.width, roi_box.height]
-            ):
-                logger.warning(f"ROI contains negative values: {roi}")
-                return False
-
-            if roi_box.width == 0 or roi_box.height == 0:
-                logger.warning("ROI has zero width or height: %s", roi)
-                return False
-
-            if any(
-                val > 5000
-                for val in [roi_box.x, roi_box.y, roi_box.width, roi_box.height]
-            ):
-                logger.warning(f"ROI values seem unreasonably large: {roi}")
-                return False
-
-            return True
-
-        except (TypeError, ValueError) as e:
-            logger.warning(f"ROI contains invalid values: {roi}, error: {e}")
+            roi_box = VideoRoiBox.model_validate(normalized)
+        except (TypeError, ValueError) as error:
+            logger.warning("ROI contains invalid values: %s, error: %s", roi, error)
             return False
+
+        validity = native.video_validate_roi_bounds(
+            roi_box.x, roi_box.y, roi_box.width, roi_box.height
+        )
+        if validity != "valid":
+            logger.warning("ROI rejected (%s): %s", validity, roi)
+            return False
+        return True

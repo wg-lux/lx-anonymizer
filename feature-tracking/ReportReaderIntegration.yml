@@ -19,8 +19,29 @@ invariants:
   - ReportReader processes immutable caller-owned input and returns typed metadata plus an unpublished attempt-owned result.
   - Durable attempts, leases, fencing, retries, publication, and clinical identity persistence remain outside lx-anonymizer.
   - Invalid input, contract mismatch, extraction failure, and artifact-integrity failure raise loudly without exposing partial output as success.
+  - Each report starts with fresh native metadata and extraction evidence. Overlapping processing on one ReportReader is rejected.
   - Employee name lists are optional caller-provided inputs; report-reader settings contain no hardcoded name lists or default name source.
 definition_of_done:
+  - id: native_report_run_state
+    category: data_integrity
+    title: Report metadata and extraction evidence are isolated per invocation
+    acceptance:
+      - A reused reader allocates fresh native state after success and failure.
+      - One reader rejects overlapping processing while independent readers retain their own metadata.
+      - The binding preserves validated metadata and evidence by reference.
+    required: true
+    verification:
+      kind: command
+      command: [uv, run, pytest, -q, tests/test_report_reader_contract.py]
+      timeout_seconds: 600
+    assessment:
+      status: verified
+      evidence:
+        - kind: test
+          reference: tests/test_report_reader_contract.py
+          note: Eight reader invocations overlap during extraction. Sequential success and failure, same-reader reentry and reference identity are covered.
+        - kind: command
+          reference: '2026-12-01 local verification: 210 focused Python tests and 23 Rust tests passed. Strict Pyright reported zero errors and 12 warnings. Clippy and structure lint passed.'
   - id: pdf_redaction_coordinates_and_memory
     category: security
     title: PDF redactions match rendered regions without plaintext page staging

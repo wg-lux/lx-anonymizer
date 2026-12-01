@@ -3,10 +3,10 @@ tier: service
 path: lx_anonymizer/report_reader
 parent: ../structure.yml
 summary: Extract report text and sensitive metadata and produce an unpublished redacted PDF. Serializable
-  request and result contracts belong to lx-dtypes.
+  request and result contracts belong to lx-dtypes. Metadata and extraction evidence live in native run state.
 responsibilities:
 - Public report API
-- Contract-driven PDF processing
+- Contract-driven PDF processing with isolated invocation state
 - Text and metadata extraction
 boundaries:
 - Do not add durable persistence, publication, leases or retry authority; endoreg-db owns them.
@@ -24,6 +24,7 @@ entrypoints:
   purpose: Text and metadata extraction
 dependencies:
   internal:
+  - rust
   - lx_anonymizer/ocr
   - lx_anonymizer/ner
   - lx_anonymizer/llm

@@ -14,12 +14,15 @@ use pyo3::prelude::*;
 // Crate infrastructure.
 mod capabilities;
 pub(crate) mod errors;
+mod payload;
 mod stubs;
 
 // Domains.
 mod bind_dicom_text;
+mod bind_frame_state;
 mod bind_geometry;
 mod bind_imaging;
+mod bind_report;
 mod bind_video;
 
 pub use stubs::stub_info;
@@ -29,8 +32,10 @@ fn _lx_anonymizer_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     errors::register(module)?;
     capabilities::register(module)?;
     bind_geometry::register(module)?;
+    bind_frame_state::register(module)?;
     bind_imaging::register(module)?;
     bind_video::register(module)?;
     bind_dicom_text::register(module)?;
+    bind_report::register(module)?;
     Ok(())
 }

@@ -1,11 +1,11 @@
 import logging
 import math
 import os
+import re
 import resource
 import stat
 import threading
 import time
-from collections import Counter, OrderedDict
 from collections.abc import Callable, Generator, Mapping
 from contextlib import ExitStack
 from dataclasses import dataclass, replace
@@ -31,6 +31,7 @@ from lx_dtypes.models.meta.VideoMeta import (
 )
 from PIL import Image
 
+from lx_anonymizer._native import native
 from lx_anonymizer.anonymization.detector_video_masking import (
     DetectorVideoMasker,
     DetectorVideoMaskingSummary,
@@ -79,14 +80,7 @@ from lx_anonymizer.processing_contracts import (
     VideoAnonymizationRequest,
     VideoAnonymizationResult,
 )
-from lx_anonymizer.regex_patterns import (
-    LLM_AGE_TOKEN_RE,
-    LLM_NARRATIVE_TOKEN_RE,
-    LLM_TITLE_TOKEN_RE,
-    MULTISPACE_RE,
-    NON_ALNUM_COMPACT_RE,
-    NON_ALNUM_SPACE_RE,
-)
+from lx_anonymizer.regex_patterns import MULTISPACE_RE
 from lx_anonymizer.runtime_types import VideoExecutionHooks
 from lx_anonymizer.sensitive_meta_interface import (
     SensitiveMeta,
@@ -235,21 +229,8 @@ class FrameCleaner(FrameCleanerVideoMixin):
     """Frame extraction and sensitive data detection for one video attempt."""
 
     llm_extractor: LLMMetadataExtractor | None = None
-    _model_failure_requires_mask: bool = False
-    _fallback_mask_applied: bool = False
     patient_data_extractor: Callable[[str], Mapping[str, object]]
-
-    _previous_ocr_frame: np.ndarray | None
-    _previous_ocr_result: tuple[str, float, dict[str, object]] | None
-    _metadata_text_cache: OrderedDict[str, None]
-    _ocr_cache_hits: int
-    _metadata_analysis: MetadataAnalysisCoverage | None
-    _phi_sample_stride: int
-    _phi_sample_limit: int
-    _phi_frames_processed: int
-    _screen_roi: NormalizedRoi | None
-    _screen_reference: ScreenReference | None
-    _screen_decisions: Counter[OcrScreenReason]
+    _state: native.FrameCleanerRunState
 
     def __init__(
         self,
@@ -284,7 +265,6 @@ class FrameCleaner(FrameCleanerVideoMixin):
         self._init_video_pipeline()
         self._init_masking()
 
-        self.current_video_total_frames = 0
         self._reset_run_state()
 
         logger.info(
@@ -376,30 +356,63 @@ class FrameCleaner(FrameCleanerVideoMixin):
             self.mask_application.create_mask_config_from_roi
         )
 
+    @property
+    def frame_collection(self) -> list[FrameCollectionItem]:
+        return self._state.frame_collection
+
+    @frame_collection.setter
+    def frame_collection(self, value: list[FrameCollectionItem]) -> None:
+        self._state.frame_collection = value
+
+    @property
+    def frame_observations(self) -> list[FrameObservation]:
+        return self._state.frame_observations
+
+    @frame_observations.setter
+    def frame_observations(self, value: list[FrameObservation]) -> None:
+        self._state.frame_observations = value
+
+    @property
+    def ocr_text_collection(self) -> list[str]:
+        return self._state.ocr_text_collection
+
+    @ocr_text_collection.setter
+    def ocr_text_collection(self, value: list[str]) -> None:
+        self._state.ocr_text_collection = value
+
+    @property
+    def frame_sticker_pixels(self) -> list[int]:
+        return self._state.frame_sticker_pixels
+
+    @frame_sticker_pixels.setter
+    def frame_sticker_pixels(self, value: list[int]) -> None:
+        self._state.frame_sticker_pixels = value
+
+    @property
+    def sensitive_meta(self) -> SensitiveMeta:
+        return self._state.sensitive_meta
+
+    @sensitive_meta.setter
+    def sensitive_meta(self, value: SensitiveMeta) -> None:
+        self._state.sensitive_meta = value
+
+    @property
+    def current_video_total_frames(self) -> int:
+        return self._state.total_frames
+
+    @current_video_total_frames.setter
+    def current_video_total_frames(self, value: int) -> None:
+        self._state.total_frames = value
+
     def _reset_run_state(self) -> None:
-        self._model_failure_requires_mask = False
-        self._fallback_mask_applied = False
+        self._state = native.create_frame_cleaner_run_state(
+            SensitiveMeta(), self.sampling_profile.max_frames_to_sample
+        )
+        extractor = getattr(self, "frame_metadata_extractor", None)
+        if isinstance(extractor, FrameMetadataExtractor):
+            extractor.meta = SensitiveMeta()
         for chain in self._model_chains():
             chain.reset()
-        self.frame_collection: list[FrameCollectionItem] = []
-        self.frame_observations: list[FrameObservation] = []
-        self.ocr_text_collection: list[str] = []
-        # Largest white sticker region per frame, index-aligned with frame_collection.
-        self.frame_sticker_pixels: list[int] = []
-        self._llm_calls_this_video = 0
-        self._llm_seen_texts: set[str] = set()
-        self.sensitive_meta: SensitiveMeta = SensitiveMeta()
-        self._previous_ocr_frame: np.ndarray | None = None
-        self._previous_ocr_result: tuple[str, float, dict[str, object]] | None = None
-        self._metadata_text_cache: OrderedDict[str, None] = OrderedDict()
-        self._ocr_cache_hits = 0
-        self._screen_roi = None
-        self._screen_reference = None
-        self._screen_decisions = Counter()
-        self._metadata_analysis: MetadataAnalysisCoverage | None = None
-        self._phi_sample_stride = 1
-        self._phi_sample_limit = self.sampling_profile.max_frames_to_sample
-        self._phi_frames_processed = 0
         logger.debug("Run state reset for new video")
 
     def _target_sample_count(self, total_frames: int) -> int:
@@ -467,15 +480,19 @@ class FrameCleaner(FrameCleanerVideoMixin):
                         f"candidate: {candidate_path}"
                     )
                 return result_path, metadata
+            except FileExistsError as error:
+                # The native owner refused a competing reservation.
+                candidate_path = None
+                raise VideoOutputCollisionError("Video candidate is already reserved") from error
             except BaseException:
                 if technique != "extract_only":
                     candidate_path.unlink(missing_ok=True)
                 raise
         finally:
-            self._previous_ocr_frame = None
-            self._previous_ocr_result = None
-            self._screen_reference = None
             try:
+                state = getattr(self, "_state", None)
+                if state is not None:
+                    state.clear_frame_cache()
                 with ExitStack() as cleanup:
                     for chain in self._model_chains():
                         cleanup.callback(chain.close)
@@ -543,8 +560,8 @@ class FrameCleaner(FrameCleanerVideoMixin):
             failed_models=sorted(
                 {name for chain in chains for name in chain.failed_models}
             ),
-            configured_mask_fallback=self._fallback_mask_applied,
-            reprocessing_required=self._model_failure_requires_mask,
+            configured_mask_fallback=self._state.fallback_mask_applied,
+            reprocessing_required=self._state.model_failure_requires_mask,
         ).model_dump()
 
     @staticmethod
@@ -636,14 +653,11 @@ class FrameCleaner(FrameCleanerVideoMixin):
         if self._analyzes_every_frame() and total_frames > 0:
             # Region proposals are an independent sampled diagnostic. Expanding
             # OCR coverage must not multiply this second model's inference budget.
-            self._phi_sample_limit = min(
-                total_frames, self.sampling_profile.max_frames_to_sample
-            )
-            self._phi_sample_stride = max(
-                5,
-                min(
-                    math.ceil(total_frames / self._phi_sample_limit),
-                    int(source_frame_rate * 2),
+            sample_limit = min(total_frames, self.sampling_profile.max_frames_to_sample)
+            self._state.set_phi_sampling(
+                sample_limit,
+                max(
+                    5, min(math.ceil(total_frames / sample_limit), int(source_frame_rate * 2))
                 ),
             )
         staging_seconds = time.perf_counter() - staging_started_at
@@ -683,6 +697,11 @@ class FrameCleaner(FrameCleanerVideoMixin):
         )
         anonymizer_seconds = time.perf_counter() - anonymizer_started_at
         total_seconds = time.perf_counter() - total_started_at
+        frame_observation_payloads: list[Mapping[str, object]] = [
+            observation.model_dump(mode="json")
+            for observation in self._state.frame_observations
+        ]
+        sensitive_meta_payload = sensitive_meta_to_dict(self._state.sensitive_meta)
         paper_evaluation_metrics = build_video_paper_evaluation_metrics(
             total_seconds=total_seconds,
             staging_seconds=staging_seconds,
@@ -695,15 +714,14 @@ class FrameCleaner(FrameCleanerVideoMixin):
             technique=technique,
             high_quality_ocr=self.sampling_profile.high_quality_ocr,
             early_stopping_enabled=self.sampling_profile.smart_early_stopping,
-            frame_observations=[
-                observation.model_dump(mode="json")
-                for observation in self.frame_observations
-            ],
-            sensitive_meta_payload=sensitive_meta_to_dict(self.sensitive_meta),
+            frame_observations=frame_observation_payloads,
+            sensitive_meta_payload=sensitive_meta_payload,
         )
 
         return output_video, self._build_final_video_meta(
-            paper_evaluation_metrics=paper_evaluation_metrics
+            frame_observation_payloads=frame_observation_payloads,
+            raw_sensitive_payload=sensitive_meta_payload,
+            paper_evaluation_metrics=paper_evaluation_metrics,
         )
 
     def mask_video_with_phi_detector(
@@ -724,7 +742,7 @@ class FrameCleaner(FrameCleanerVideoMixin):
 
     def _prepare_video_sampling(self, video_path: Path) -> tuple[int, int]:
         total_frames = self._get_total_frames(video_path)
-        self.current_video_total_frames = total_frames
+        self._state.total_frames = total_frames
         max_samples = self._target_sample_count(total_frames)
         logger.info(
             "Video detected (%d frames). Sampling ≤%d frames (high_quality_ocr=%s, early_stop=%s).",
@@ -769,12 +787,10 @@ class FrameCleaner(FrameCleanerVideoMixin):
     def _build_final_video_meta(
         self,
         *,
-        paper_evaluation_metrics: VideoPaperEvaluationMetrics | None = None,
+        frame_observation_payloads: list[Mapping[str, object]],
+        raw_sensitive_payload: Mapping[str, object],
+        paper_evaluation_metrics: VideoPaperEvaluationMetrics,
     ) -> dict[str, object]:
-        frame_observation_payloads: list[Mapping[str, object]] = [
-            observation.model_dump(mode="json")
-            for observation in self.frame_observations
-        ]
         detector_sources, proposal_counts = summarize_frame_observations(
             frame_observation_payloads
         )
@@ -782,7 +798,6 @@ class FrameCleaner(FrameCleanerVideoMixin):
             detector_sources=detector_sources,
             proposal_counts=proposal_counts,
         )
-        raw_sensitive_payload = sensitive_meta_to_dict(self.sensitive_meta)
         sensitive_payload = {
             key: value
             for key, value in raw_sensitive_payload.items()
@@ -798,35 +813,34 @@ class FrameCleaner(FrameCleanerVideoMixin):
         payload = final_meta.model_dump(mode="json")
         payload["model_execution"] = self._model_execution_summary()
         if self._analyzes_every_frame():
+            screen_decisions = self._state.screen_decisions
             payload["frame_analysis"] = {
                 "profile": "screened" if self._screening_active() else "exhaustive",
                 "ocr_backend": "configured_cascade",
                 "ocr_scope": "full_frame",
-                "identical_frame_cache_hits": self._ocr_cache_hits,
+                "identical_frame_cache_hits": self._state.ocr_cache_hits,
                 "ocr_screening": {
                     "requested": self.sampling_profile.ocr_screening,
                     "active": self._screening_active(),
                     "max_reuse_frames": self.sampling_profile.screened_max_reuse_frames,
                     "decisions": {
-                        reason.value: self._screen_decisions[reason]
+                        reason.value: screen_decisions.get(reason, 0)
                         for reason in OcrScreenReason
                     },
                 },
                 "retained_text_limit": self.sampling_profile.max_retained_texts,
                 "observation_limit": self.sampling_profile.max_retained_observations,
-                "phi_detector_frames_processed": self._phi_frames_processed,
-                "phi_detector_sample_limit": self._phi_sample_limit,
+                "phi_detector_frames_processed": self._state.phi_frames_processed,
+                "phi_detector_sample_limit": self._state.phi_sample_limit,
             }
-        if self._metadata_analysis is not None:
-            payload["metadata_analysis"] = self._metadata_analysis.model_dump(
-                mode="json"
-            )
+        metadata_analysis = self._state.metadata_analysis
+        if metadata_analysis is not None:
+            payload["metadata_analysis"] = metadata_analysis.model_dump(mode="json")
         for field_name, value in raw_sensitive_payload.items():
             payload.setdefault(field_name, value)
-        if paper_evaluation_metrics is not None:
-            payload["paper_evaluation_metrics"] = paper_evaluation_metrics.model_dump(
-                mode="json"
-            )
+        payload["paper_evaluation_metrics"] = paper_evaluation_metrics.model_dump(
+            mode="json"
+        )
         return payload
 
     def _prepare_clean_video_run(
@@ -868,7 +882,7 @@ class FrameCleaner(FrameCleanerVideoMixin):
         best_ocr_conf = -1.0
         best_sticker_pixels = -1
         sticker_roi = self._sticker_roi(endoscope_image_roi)
-        self._screen_roi = sticker_roi
+        self._state.screen_roi = sticker_roi
         if self.sampling_profile.ocr_screening and sticker_roi is None:
             emit_screening_disabled(logger)
         sticker_frames = 0
@@ -901,7 +915,7 @@ class FrameCleaner(FrameCleanerVideoMixin):
                 except FrameAnalysisBudgetExceeded as exc:
                     if (
                         technique == "remove_frames"
-                        and not self._model_failure_requires_mask
+                        and not self._state.model_failure_requires_mask
                     ):
                         raise
                     if exc.reason == "deadline_exceeded":
@@ -965,7 +979,7 @@ class FrameCleaner(FrameCleanerVideoMixin):
 
                 if frame_result.is_sensitive:
                     sensitive_idx.append(idx)
-                    self.sensitive_meta.safe_update(accumulated.model_dump())
+                    self._state.sensitive_meta.safe_update(accumulated.model_dump())
 
                 frames_processed += 1
                 inspected_frame_numbers.append(idx)
@@ -974,7 +988,7 @@ class FrameCleaner(FrameCleanerVideoMixin):
                 except FrameAnalysisBudgetExceeded as exc:
                     if (
                         technique == "remove_frames"
-                        and not self._model_failure_requires_mask
+                        and not self._state.model_failure_requires_mask
                     ):
                         raise
                     if exc.reason == "deadline_exceeded":
@@ -1005,18 +1019,18 @@ class FrameCleaner(FrameCleanerVideoMixin):
             )
 
         if self._analyzes_every_frame():
-            self._metadata_analysis = MetadataAnalysisCoverage(
+            self._state.metadata_analysis = MetadataAnalysisCoverage(
                 total_frames=total_frames,
                 inspected_frame_numbers=inspected_frame_numbers,
                 complete=len(inspected_frame_numbers) == total_frames
-                and not self._model_failure_requires_mask,
+                and not self._state.model_failure_requires_mask,
                 mode="interval_sampled"
                 if probes is not None
                 else "colour_screened"
                 if self._screening_active()
                 else "exhaustive",
                 cap_reason="model_failure"
-                if self._model_failure_requires_mask
+                if self._state.model_failure_requires_mask
                 else cap_reason,
                 elapsed_seconds=time.monotonic() - analysis_started_at,
                 maximum_seconds=self.sampling_profile.max_analysis_seconds,
@@ -1047,11 +1061,11 @@ class FrameCleaner(FrameCleanerVideoMixin):
     ) -> FrameCleanerAccumulatedMeta:
         if (
             self.use_llm
-            and self.frame_collection
+            and self._state.frame_collection
             and not self.frame_metadata_extractor.is_complete(accumulated.model_dump())
             and (
                 int(settings.LLM_MAX_CALLS_PER_VIDEO) < 0
-                or self._llm_calls_this_video < int(settings.LLM_MAX_CALLS_PER_VIDEO)
+                or self._state.llm_calls < int(settings.LLM_MAX_CALLS_PER_VIDEO)
             )
         ):
             batch_enriched = self._extract_enriched_metadata_batch()
@@ -1063,14 +1077,14 @@ class FrameCleaner(FrameCleanerVideoMixin):
                 accumulated = FrameCleanerAccumulatedMeta.model_validate(
                     merged_accumulated
                 )
-        elif self.use_llm and self.frame_collection:
+        elif self.use_llm and self._state.frame_collection:
             logger.debug(
                 "Skipping batch enrichment because metadata is already complete or LLM budget is exhausted."
             )
-        elif self.frame_collection:
+        elif self._state.frame_collection:
             logger.debug(
                 "Skipping batch enrichment because LLM is disabled (frames=%d).",
-                len(self.frame_collection),
+                len(self._state.frame_collection),
             )
 
         return accumulated
@@ -1085,7 +1099,7 @@ class FrameCleaner(FrameCleanerVideoMixin):
         endoscope_image_roi: Mapping[str, object] | None,
         source_frame_rate: Fraction,
     ) -> Path:
-        if self._model_failure_requires_mask and technique != "extract_only":
+        if self._state.model_failure_requires_mask and technique != "extract_only":
             logger.warning(
                 "All OCR blocks failed; applying configured mask for reprocessing"
             )
@@ -1095,7 +1109,7 @@ class FrameCleaner(FrameCleanerVideoMixin):
                 endoscope_image_roi=endoscope_image_roi,
                 source_frame_rate=source_frame_rate,
             )
-            self._fallback_mask_applied = True
+            self._state.fallback_mask_applied = True
             return result
         if technique == "remove_frames":
             return self._apply_frame_removal(
@@ -1183,7 +1197,7 @@ class FrameCleaner(FrameCleanerVideoMixin):
             if fallback_text:
                 accumulated.text = fallback_text
 
-        self.sensitive_meta.safe_update(accumulated.model_dump())
+        self._state.sensitive_meta.safe_update(accumulated.model_dump())
         return accumulated
 
     @staticmethod
@@ -1220,8 +1234,8 @@ class FrameCleaner(FrameCleanerVideoMixin):
             if self._metadata_has_signal(
                 normalized_candidate.model_dump(exclude_unset=True)
             ):
-                self.sensitive_meta.safe_update(normalized_candidate)
-                meta = self.sensitive_meta.to_dict()
+                self._state.sensitive_meta.safe_update(normalized_candidate)
+                meta = self._state.sensitive_meta.to_dict()
             else:
                 meta = None
         except (SensitiveMetaResolutionError, ModelCleanupError):
@@ -1230,8 +1244,8 @@ class FrameCleaner(FrameCleanerVideoMixin):
             meta = None
         if not meta:
             out = self.frame_metadata_extractor.extract_metadata_from_frame_text(text)
-            self.sensitive_meta.safe_update(out)
-            meta = self.sensitive_meta.to_dict()
+            self._state.sensitive_meta.safe_update(out)
+            meta = self._state.sensitive_meta.to_dict()
 
         return meta or {}
 
@@ -1249,11 +1263,11 @@ class FrameCleaner(FrameCleanerVideoMixin):
         if len(normalized_text) < max(1, int(settings.LLM_MIN_TEXT_LENGTH)):
             return False
 
-        if normalized_text in self._llm_seen_texts:
+        if self._state.has_seen_llm_text(normalized_text):
             return False
 
         max_calls = int(settings.LLM_MAX_CALLS_PER_VIDEO)
-        if max_calls >= 0 and self._llm_calls_this_video >= max_calls:
+        if max_calls >= 0 and self._state.llm_calls >= max_calls:
             logger.debug(
                 "Skipping LLM extraction because per-video budget was exhausted (%d).",
                 max_calls,
@@ -1272,20 +1286,22 @@ class FrameCleaner(FrameCleanerVideoMixin):
         max_calls = int(settings.LLM_MAX_CALLS_PER_VIDEO)
         if max_calls < 0:
             return None
-        return max(0, max_calls - self._llm_calls_this_video)
+        return max(0, max_calls - self._state.llm_calls)
 
     def _select_llm_video_text_candidates(self) -> list[str]:
+        frame_collection = self._state.frame_collection
+        frame_sticker_pixels = self._state.frame_sticker_pixels
         candidates: list[str] = []
         seen: set[str] = set()
 
         if self.enriched_extractor:
             llm_frames = [
                 LLMFrameDataPayload.model_validate(frame_data.model_dump(mode="json"))
-                for frame_data in self.frame_collection
+                for frame_data in frame_collection
             ]
             aggregated = self.enriched_extractor.aggregate_ocr_texts(
                 llm_frames,
-                self.ocr_text_collection,
+                self._state.ocr_text_collection,
             )
             normalized = self._normalize_text_for_llm(aggregated)
             if normalized and len(normalized) >= max(
@@ -1294,14 +1310,14 @@ class FrameCleaner(FrameCleanerVideoMixin):
                 candidates.append(aggregated)
                 seen.add(normalized)
 
-        if len(self.frame_sticker_pixels) != len(self.frame_collection):
+        if len(frame_sticker_pixels) != len(frame_collection):
             raise VideoAnonymizationError(
                 "Frame sticker scores are not aligned with the frame collection"
             )
         ranked_frames = [
             frame_data
             for _, frame_data in sorted(
-                zip(self.frame_sticker_pixels, self.frame_collection),
+                zip(frame_sticker_pixels, frame_collection),
                 key=lambda pair: (
                     pair[0],
                     float(pair[1].ocr_confidence),
@@ -1337,26 +1353,16 @@ class FrameCleaner(FrameCleanerVideoMixin):
             return False
 
         if key in {"first_name", "last_name"}:
-            if LLM_TITLE_TOKEN_RE.search(cleaned):
+            if len(cleaned) > 40 or native.has_disqualifying_name_tokens(cleaned):
                 return False
-            if LLM_AGE_TOKEN_RE.search(cleaned):
-                return False
-            if LLM_NARRATIVE_TOKEN_RE.search(cleaned):
-                return False
-            if len(cleaned) > 40:
-                return False
+            candidate_words = re.findall(r"[^\W_]+", cleaned.lower())
+            source_words = set(re.findall(r"[^\W_]+", source_text.lower()))
+            return bool(candidate_words) and source_words.issuperset(candidate_words)
 
         if key == "casenumber":
-            compact_value = NON_ALNUM_COMPACT_RE.sub("", cleaned.lower())
-            compact_source = NON_ALNUM_COMPACT_RE.sub("", source_text.lower())
+            compact_value = native.compact_case_identifier(cleaned.lower())
+            compact_source = native.compact_case_identifier(source_text.lower())
             return bool(compact_value) and compact_value in compact_source
-
-        if key in {"first_name", "last_name"}:
-            compact_source = NON_ALNUM_SPACE_RE.sub(" ", source_text.lower())
-            tokens = [tok for tok in MULTISPACE_RE.split(cleaned.lower()) if tok]
-            if not tokens:
-                return False
-            return all(token in compact_source for token in tokens)
 
         return True
 
@@ -1569,7 +1575,7 @@ class FrameCleaner(FrameCleanerVideoMixin):
                     )
                 )
         except ModelUnavailableError:
-            self._model_failure_requires_mask = True
+            self._state.model_failure_requires_mask = True
             ocr_text, ocr_conf = "", 0.0
             frame_metadata = {"model_failure": True}
         sticker_detected = sticker is not None and sticker.detected
@@ -1577,7 +1583,7 @@ class FrameCleaner(FrameCleanerVideoMixin):
             sticker_detected
             and endoscope_data_roi_nested
             and not self._analyzes_every_frame()
-            and not self._model_failure_requires_mask
+            and not self._state.model_failure_requires_mask
         ):
             # The data-ROI OCR above never sees the endoscope image, where the
             # sticker is. Exhaustive OCR already reads the full frame.
@@ -1590,10 +1596,10 @@ class FrameCleaner(FrameCleanerVideoMixin):
             )
         phi_regions: list[dict[str, object]] = []
         inspect_regions = not self._analyzes_every_frame() or (
-            self._phi_frames_processed < self._phi_sample_limit
-            and (frame_id is None or frame_id % self._phi_sample_stride == 0)
+            self._state.phi_frames_processed < self._state.phi_sample_limit
+            and (frame_id is None or frame_id % self._state.phi_sample_stride == 0)
         )
-        if inspect_regions and not self._model_failure_requires_mask:
+        if inspect_regions and not self._state.model_failure_requires_mask:
             detector_frame = (
                 cv2.cvtColor(gray_frame, cv2.COLOR_BGR2RGB)
                 if self._analyzes_every_frame() and gray_frame.ndim == 3
@@ -1601,9 +1607,9 @@ class FrameCleaner(FrameCleanerVideoMixin):
             )
             phi_regions = self._detect_phi_regions_for_frame(detector_frame)
             if self._analyzes_every_frame():
-                self._phi_frames_processed += 1
+                self._state.phi_frames_processed += 1
         frame_metadata = self._metadata_for_ocr_text(ocr_text, frame_metadata)
-        is_sensitive = self._model_failure_requires_mask or self._frame_is_sensitive(
+        is_sensitive = self._state.model_failure_requires_mask or self._frame_is_sensitive(
             frame_metadata, phi_regions
         )
 
@@ -1655,7 +1661,7 @@ class FrameCleaner(FrameCleanerVideoMixin):
                 high_quality=high_quality,
             )
         except ModelUnavailableError:
-            self._model_failure_requires_mask = True
+            self._state.model_failure_requires_mask = True
             return ocr_text, ocr_conf
         if not sticker_text.strip():
             return ocr_text, ocr_conf
@@ -1664,46 +1670,48 @@ class FrameCleaner(FrameCleanerVideoMixin):
         return f"{ocr_text}\n{sticker_text}", max(ocr_conf, sticker_conf)
 
     def _screening_active(self) -> bool:
-        return self.sampling_profile.ocr_screening and self._screen_roi is not None
+        return self.sampling_profile.ocr_screening and self._state.screen_roi is not None
 
     def _exhaustive_frame_ocr(
         self, frame: np.ndarray, *, sticker_detected: bool = False
     ) -> tuple[str, float, dict[str, object]]:
-        previous = self._previous_ocr_frame
-        result = self._previous_ocr_result
+        state = self._state
+        previous = state.previous_ocr_frame
+        result = state.previous_ocr_result
         if (
             previous is not None
             and result is not None
             and np.array_equal(previous, frame)
         ):
-            self._ocr_cache_hits += 1
+            state.ocr_cache_hits += 1
             return result[0], result[1], dict(result[2])
         decision = None
-        if self._screen_roi is not None and self.sampling_profile.ocr_screening:
+        screen_roi = state.screen_roi if self.sampling_profile.ocr_screening else None
+        if screen_roi is not None:
+            reference = state.screen_reference
             decision = screen_frame(
                 frame,
-                self._screen_roi,
+                screen_roi,
                 sticker_detected=sticker_detected,
-                reference=self._screen_reference,
+                reference=reference,
                 max_reuse_frames=self.sampling_profile.screened_max_reuse_frames,
             )
-            self._screen_decisions[decision.reason] += 1
-            reference = self._screen_reference
+            counts = state.screen_decisions
+            counts[decision.reason] = counts.get(decision.reason, 0) + 1
             if (
                 not decision.requires_ocr
                 and result is not None
                 and reference is not None
             ):
-                self._screen_reference = replace(
+                state.screen_reference = replace(
                     reference, frames_since_ocr=reference.frames_since_ocr + 1
                 )
                 return result[0], result[1], dict(result[2])
         result = self.frame_ocr.extract_text_with_rapidocr(frame)
-        self._previous_ocr_frame = frame.copy()
-        self._previous_ocr_result = result
+        state.record_ocr(frame.copy(), result)
         if decision is not None:
             # Only a clean inside-body OCR result may be reused by later frames.
-            self._screen_reference = (
+            state.screen_reference = (
                 ScreenReference(
                     frame_shape=frame.shape,
                     overlay_pixels=decision.overlay_pixels,
@@ -1719,24 +1727,22 @@ class FrameCleaner(FrameCleanerVideoMixin):
         ocr_text: str,
         frame_metadata: dict[str, object],
     ) -> dict[str, object]:
-        exhaustive = self._analyzes_every_frame()
-        cached = exhaustive and ocr_text in self._metadata_text_cache
-        if cached:
-            self._metadata_text_cache.move_to_end(ocr_text)
-        if ocr_text and not cached:
+        state = self._state
+        cache = state.metadata_text_cache if self._analyzes_every_frame() else None
+        if cache is not None and ocr_text in cache:
+            cache.move_to_end(ocr_text)
+        elif ocr_text:
             meta_unified = self._unified_metadata_extract(ocr_text)
             frame_metadata = self.frame_metadata_extractor.merge_metadata(
                 frame_metadata, meta_unified
             )
-            if exhaustive:
-                self._metadata_text_cache[ocr_text] = None
-                if (
-                    len(self._metadata_text_cache)
-                    > self.sampling_profile.max_retained_texts
-                ):
-                    self._metadata_text_cache.popitem(last=False)
-        self.sensitive_meta.safe_update(frame_metadata)
-        return self.sensitive_meta.to_dict()
+            if cache is not None:
+                cache[ocr_text] = None
+                if len(cache) > self.sampling_profile.max_retained_texts:
+                    cache.popitem(last=False)
+        sensitive_meta = state.sensitive_meta
+        sensitive_meta.safe_update(frame_metadata)
+        return sensitive_meta.to_dict()
 
     def _frame_is_sensitive(
         self,
@@ -1759,15 +1765,16 @@ class FrameCleaner(FrameCleanerVideoMixin):
         is_sensitive: bool,
         phi_regions: list[dict[str, object]],
     ) -> None:
+        frame_observations = self._state.frame_observations
         if (
             self._analyzes_every_frame()
-            and len(self.frame_observations)
+            and len(frame_observations)
             >= self.sampling_profile.max_retained_observations
         ):
             raise VideoAnonymizationError(
                 "Frame observation capacity exceeded; analysis is incomplete"
             )
-        self.frame_observations.append(
+        frame_observations.append(
             self._build_frame_observation(
                 frame_id=frame_id,
                 gray_frame=gray_frame,
@@ -1791,29 +1798,32 @@ class FrameCleaner(FrameCleanerVideoMixin):
         phi_regions: list[dict[str, object]],
         sticker_pixels: int = 0,
     ) -> None:
+        frame_collection = self._state.frame_collection
+        frame_sticker_pixels = self._state.frame_sticker_pixels
+        ocr_text_collection = self._state.ocr_text_collection
         if sticker_pixels < 0:
             raise ValueError(
                 f"Sticker pixels must be non-negative, got {sticker_pixels}"
             )
         if self._analyzes_every_frame():
-            if ocr_text in self.ocr_text_collection:
+            if ocr_text in ocr_text_collection:
                 return
-            if len(self.frame_collection) >= self.sampling_profile.max_retained_texts:
+            if len(frame_collection) >= self.sampling_profile.max_retained_texts:
                 # Metadata has already been collected from every text. Retain only
                 # the strongest bounded candidates for optional video-level LLM use.
                 def strength(i: int) -> tuple[int, float]:
                     return (
-                        self.frame_sticker_pixels[i],
-                        self.frame_collection[i].ocr_confidence,
+                        frame_sticker_pixels[i],
+                        frame_collection[i].ocr_confidence,
                     )
 
-                weakest = min(range(len(self.frame_collection)), key=strength)
+                weakest = min(range(len(frame_collection)), key=strength)
                 if (sticker_pixels, ocr_conf) <= strength(weakest):
                     return
-                del self.frame_collection[weakest]
-                del self.ocr_text_collection[weakest]
-                del self.frame_sticker_pixels[weakest]
-        self.frame_collection.append(
+                del frame_collection[weakest]
+                del ocr_text_collection[weakest]
+                del frame_sticker_pixels[weakest]
+        frame_collection.append(
             FrameCollectionItem.model_validate(
                 {
                     "frame_id": frame_id,
@@ -1826,8 +1836,8 @@ class FrameCleaner(FrameCleanerVideoMixin):
                 }
             )
         )
-        self.ocr_text_collection.append(ocr_text)
-        self.frame_sticker_pixels.append(sticker_pixels)
+        ocr_text_collection.append(ocr_text)
+        frame_sticker_pixels.append(sticker_pixels)
 
     def _process_frame_single(
         self,
@@ -1897,12 +1907,12 @@ class FrameCleaner(FrameCleanerVideoMixin):
             logger.debug("Batch enrichment disabled because LLM is not enabled.")
             return {}
 
-        if not self.frame_collection:
+        if not self._state.frame_collection:
             logger.warning("Keine Frame-Daten für Batch-Extraktion gesammelt")
             return {}
 
         logger.info(
-            f"Extracting enriched metadata from {len(self.frame_collection)} collected frames"
+            f"Extracting enriched metadata from {len(self._state.frame_collection)} collected frames"
         )
         try:
             self._ensure_batch_llm_components()
@@ -1983,8 +1993,7 @@ class FrameCleaner(FrameCleanerVideoMixin):
         attempts_allowed: int,
     ) -> dict[str, object]:
         normalized = self._normalize_text_for_llm(text)
-        self._llm_seen_texts.add(normalized)
-        self._llm_calls_this_video += 1
+        self._state.record_llm_call(normalized)
         logger.info(
             "Running video-level LLM extraction attempt %d/%d on aggregated OCR text.",
             attempt_idx,

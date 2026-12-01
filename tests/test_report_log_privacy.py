@@ -20,6 +20,7 @@ def test_sensitive_region_matches_are_not_logged(
 ) -> None:
     cropper = object.__new__(SensitiveRegionCropper)
     cropper.margin = 0
+    cropper.merge_distance = 15
     cropper.min_region_size = (1, 1)
     cropper.sensitive_patterns = {"sentinel": SENTINEL}
 

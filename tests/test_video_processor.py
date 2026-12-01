@@ -4,9 +4,9 @@ from typing import cast
 
 import pytest
 
-from lx_anonymizer.video_processing import video_processor as video_processor_module
 from lx_anonymizer.video_processing.video_encoder import VideoEncoder
 from lx_anonymizer.video_processing.video_processor import VideoProcessor
+from tests.media_tool_fakes import patch_owned_encoder
 
 
 class _FakeEncoder:
@@ -43,19 +43,12 @@ def test_mask_video_uses_configured_encoder(
 
     def fake_run(
         cmd: list[str],
-        *,
-        capture_output: bool,
-        text: bool,
-        check: bool,
     ) -> subprocess.CompletedProcess[str]:
-        assert capture_output is True
-        assert text is True
-        assert check is True
         captured_cmd.extend(cmd)
         output_video.write_bytes(b"encoded")
         return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
 
-    monkeypatch.setattr(video_processor_module.subprocess, "run", fake_run)
+    patch_owned_encoder(monkeypatch, fake_run)
 
     ok = processor.mask_video(
         input_video,

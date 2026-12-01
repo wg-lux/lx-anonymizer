@@ -37,7 +37,7 @@ lx-imaging = { path = "rust/crates/lx-imaging" }
 lx-video = { path = "rust/crates/lx-video" }
 lx-dicom-text = { path = "rust/crates/lx-dicom-text" }
 # The glue that binds Rust to Python
-pyo3 = { version = "0.22", features = ["abi3-py312"] }
+pyo3 = { version = "0.22", features = ["abi3-py312", "multiple-pymethods"] }
 numpy = "0.22"
 # Typed .pyi generation (see rust/README.md)
 pyo3-stub-gen = { version = "0.6", default-features = false }

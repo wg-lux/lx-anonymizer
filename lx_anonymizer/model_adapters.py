@@ -194,7 +194,6 @@ class ReportMetadataFactory:
         )
         from lx_anonymizer.report_reader import ReportReader
         from lx_anonymizer.report_reader.extraction import ReportReaderExtractionMixin
-        from lx_anonymizer.sensitive_meta_interface import SensitiveMeta
 
         _configure_worker(self.config)
         SpacyModelManager.get_model()
@@ -203,7 +202,7 @@ class ReportMetadataFactory:
             # Model weights are cached; mutable patient state is request-local.
             context = ReportReader.__new__(ReportReader)
             context.flags = self.flags
-            context.sensitive_meta = SensitiveMeta()
+            context._reset_run_state()  # pyright: ignore[reportPrivateUsage]
             context.patient_extractor = PatientDataExtractor()
             context.examiner_extractor = ExaminerDataExtractor()
             context.examination_extractor = ExaminationDataExtractor()

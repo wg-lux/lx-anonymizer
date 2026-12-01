@@ -16,9 +16,9 @@ import numpy as np
 import pytesseract
 from PIL import Image, ImageEnhance, ImageFilter
 
+from lx_anonymizer._native import native
 from lx_anonymizer.config import settings
 from lx_anonymizer.ner.frame_metadata_extractor import FrameMetadataExtractor
-from lx_anonymizer.regex_patterns import STRUCTURED_OVERLAY_RE
 from lx_anonymizer.runtime_types import OcrConfig as PytesseractConfig
 
 _RapidOCRClass: Optional[type[Any]] = (
@@ -707,39 +707,25 @@ class FrameOCR:
         cleaned_text = str(text or "").strip()
         if not cleaned_text:
             return None
-
-        points = np.asarray(box, dtype=float).reshape(-1, 2)
-        if points.size == 0:
+        values = np.ascontiguousarray(box, dtype=np.float64).reshape(-1)
+        raw_score = self._float_or_none(score)
+        parsed = native.ocr_detection_entry_native(
+            values, cleaned_text, 0.0 if raw_score is None else raw_score, x_offset, y_offset
+        )
+        if parsed is None:
             return None
-
-        points[:, 0] += x_offset
-        points[:, 1] += y_offset
-        xs = points[:, 0]
-        ys = points[:, 1]
-        bbox = [
-            int(round(float(xs.min()))),
-            int(round(float(ys.min()))),
-            int(round(float(xs.max()))),
-            int(round(float(ys.max()))),
-        ]
+        cleaned, confidence, points, bbox = parsed
         return {
-            "text": cleaned_text,
-            "confidence": self._normalize_confidence(score),
-            "box": [
-                [int(round(float(x))), int(round(float(y)))] for x, y in points.tolist()
-            ],
-            "bbox": bbox,
+            "text": cleaned,
+            "confidence": confidence,
+            "box": [[x, y] for x, y in points],
+            "bbox": list(bbox),
         }
 
     @staticmethod
-    def _normalize_confidence(score: Any) -> float:
-        try:
-            confidence = float(score)
-        except (TypeError, ValueError):
-            return 0.0
-        if confidence > 1.0:
-            confidence /= 100.0
-        return max(0.0, min(confidence, 1.0))
+    def _normalize_confidence(score: object) -> float:
+        value = FrameOCR._float_or_none(score)
+        return native.ocr_confidence_native(value) if value is not None else 0.0
 
     @staticmethod
     def _float_or_none(value: Any) -> Optional[float]:
@@ -801,15 +787,14 @@ class FrameOCR:
             return frame, 0, 0
 
         frame_height, frame_width = frame.shape[:2]
-        x = max(0, int(cast(int, roi["x"])))
-        y = max(0, int(cast(int, roi["y"])))
-        width = int(cast(int, roi["width"]))
-        height = int(cast(int, roi["height"]))
-        x2 = min(frame_width, x + width)
-        y2 = min(frame_height, y + height)
-
-        if x >= frame_width or y >= frame_height or x2 <= x or y2 <= y:
+        rect = native.ocr_crop_rect_native(
+            (int(cast(int, roi["x"])), int(cast(int, roi["y"])),
+             int(cast(int, roi["width"])), int(cast(int, roi["height"]))),
+            frame_height, frame_width,
+        )
+        if rect is None:
             return frame, 0, 0
+        x, y, x2, y2 = rect
         return frame[y:y2, x:x2], x, y
 
     # ---------------- PyTesseract fallback ----------------
@@ -1015,7 +1000,7 @@ class FrameOCR:
 
         # Special case: Allow date/time patterns (have few letters but are valid)
         # Examples: "09:53:32", "2024-01-15", "15702/2024", "E 15702/2024809:53:32"
-        if STRUCTURED_OVERLAY_RE.search(text):
+        if native.has_structured_overlay(text):
             # Contains structured data patterns - likely valid
             return True
 

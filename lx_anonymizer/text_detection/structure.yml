@@ -25,6 +25,7 @@ entrypoints:
   purpose: OCR bounding-box detection
 dependencies:
   internal:
+  - rust
   - lx_anonymizer/region_processing
   - lx_anonymizer/ocr
   - models

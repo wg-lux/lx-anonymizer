@@ -14,9 +14,9 @@ import logging
 from dataclasses import dataclass
 from enum import Enum
 
-import cv2
 import numpy as np
 
+from lx_anonymizer._native import native
 from lx_anonymizer.utils.roi_normalization import NormalizedRoi
 
 # OpenCV hue spans 0..179; mucosa is red/pink and wraps around 0.
@@ -66,34 +66,12 @@ class ScreenDecision:
         return self.reason is not OcrScreenReason.REUSED
 
 
-def _image_region(frame: np.ndarray, roi: NormalizedRoi) -> np.ndarray:
-    if frame.dtype != np.uint8 or frame.ndim != 3 or frame.shape[2] != 3:
-        raise ValueError(
-            f"Colour screening requires uint8 BGR frames, got {frame.shape}"
-        )
-    if roi["width"] <= 0 or roi["height"] <= 0 or roi["x"] < 0 or roi["y"] < 0:
-        raise ValueError(f"Screening ROI must be non-negative and non-empty: {roi}")
-    region = frame[
-        roi["y"] : roi["y"] + roi["height"],
-        roi["x"] : roi["x"] + roi["width"],
-    ]
-    if region.size == 0:
-        raise ValueError(
-            f"Screening ROI {roi} lies outside the {frame.shape[:2]} frame"
-        )
-    return region
+def _roi_tuple(roi: NormalizedRoi) -> tuple[int, int, int, int]:
+    return roi["x"], roi["y"], roi["width"], roi["height"]
 
 
 def mucosa_fraction(frame: np.ndarray, roi: NormalizedRoi) -> float:
-    """Share of saturated red/pink pixels inside the endoscope image area."""
-    hsv = cv2.cvtColor(_image_region(frame, roi), cv2.COLOR_BGR2HSV)
-    hue, saturation, value = hsv[..., 0], hsv[..., 1], hsv[..., 2]
-    mucosa = (
-        ((hue <= MUCOSA_RED_HUE_MAX) | (hue >= MUCOSA_RED_HUE_MIN_WRAP))
-        & (saturation >= MUCOSA_MIN_SATURATION)
-        & (value >= MUCOSA_MIN_VALUE)
-    )
-    return float(np.count_nonzero(mucosa)) / float(mucosa.size)
+    return native.mucosa_fraction_native(frame, _roi_tuple(roi))
 
 
 def is_inside_body(frame: np.ndarray, roi: NormalizedRoi) -> bool:
@@ -101,22 +79,13 @@ def is_inside_body(frame: np.ndarray, roi: NormalizedRoi) -> bool:
 
 
 def overlay_pixels(frame: np.ndarray, roi: NormalizedRoi) -> np.ndarray:
-    """Copy of every pixel outside the endoscope image area."""
-    _image_region(frame, roi)
-    mask = np.ones(frame.shape[:2], dtype=bool)
-    mask[roi["y"] : roi["y"] + roi["height"], roi["x"] : roi["x"] + roi["width"]] = (
-        False
-    )
-    return frame[mask]
+    return native.overlay_pixels_native(frame, _roi_tuple(roi))
 
 
 def overlay_changed(reference: np.ndarray, current: np.ndarray) -> bool:
     if reference.shape != current.shape:
         return True
-    delta = np.abs(reference.astype(np.int16) - current.astype(np.int16)).max(axis=-1)
-    return (
-        int(np.count_nonzero(delta > OVERLAY_PIXEL_DELTA)) > OVERLAY_MAX_CHANGED_PIXELS
-    )
+    return native.overlay_changed_native(reference, current)
 
 
 def screen_frame(
@@ -127,29 +96,15 @@ def screen_frame(
     reference: ScreenReference | None,
     max_reuse_frames: int,
 ) -> ScreenDecision:
-    """Decide whether ``frame`` may reuse the OCR result of ``reference``."""
-    if max_reuse_frames <= 0:
-        raise ValueError("Maximum OCR reuse frames must be positive")
-    current_overlay = overlay_pixels(frame, roi)
-    inside = is_inside_body(frame, roi)
-    clean_inside = inside and not sticker_detected
-    if sticker_detected:
-        reason = OcrScreenReason.STICKER
-    elif not inside:
-        reason = OcrScreenReason.OUTSIDE_BODY
-    elif reference is None:
-        reason = OcrScreenReason.NO_REFERENCE
-    elif reference.frames_since_ocr + 1 >= max_reuse_frames:
-        reason = OcrScreenReason.ANCHOR_INTERVAL
-    elif reference.frame_shape != frame.shape or overlay_changed(
-        reference.overlay_pixels, current_overlay
-    ):
-        reason = OcrScreenReason.OVERLAY_CHANGED
-    else:
-        reason = OcrScreenReason.REUSED
-    return ScreenDecision(
-        reason=reason, clean_inside=clean_inside, overlay_pixels=current_overlay
+    previous = (
+        (reference.frame_shape, reference.overlay_pixels, reference.frames_since_ocr)
+        if reference is not None
+        else None
     )
+    reason, inside, pixels = native.screen_frame_native(
+        frame, _roi_tuple(roi), sticker_detected, previous, max_reuse_frames
+    )
+    return ScreenDecision(OcrScreenReason(reason), inside, pixels)
 
 
 def emit_screening_disabled(logger: logging.Logger) -> None:

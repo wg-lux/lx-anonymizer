@@ -140,7 +140,7 @@ def test_all_models_unavailable_returns_configured_mask_silent_reprocessing_cand
     summary = ModelExecutionSummary.model_validate(metadata["model_execution"])
     assert summary.configured_mask_fallback and summary.reprocessing_required
     assert summary.models_used == []
-    coverage = cleaner._metadata_analysis  # pyright: ignore[reportPrivateUsage]
+    coverage = cleaner._state.metadata_analysis  # pyright: ignore[reportPrivateUsage]
     assert coverage is not None and not coverage.complete
     assert coverage.cap_reason == "model_failure"
     streams = _probe_streams(candidate)
@@ -258,7 +258,7 @@ def test_clean_video_masks_real_media_and_preserves_the_attempt_contract(
         capture.release()
     assert masked_frames == 10
     if capped_metadata:
-        coverage = cleaner._metadata_analysis
+        coverage = cleaner._state.metadata_analysis  # pyright: ignore[reportPrivateUsage]
         assert coverage is not None
         assert coverage.complete is False
         assert coverage.inspected_frame_numbers == [0]

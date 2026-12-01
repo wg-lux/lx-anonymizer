@@ -1,14 +1,13 @@
 import json
 import math
 from pathlib import Path
-from types import SimpleNamespace
-from typing import cast
 from collections.abc import Iterator
 
 import numpy as np
 import pytest
-import subprocess
 
+from lx_anonymizer.video_processing.media_process import video_attempt
+from lx_anonymizer._native import native
 from lx_anonymizer.region_processing import box_operations as box_ops
 from lx_anonymizer.setup import directory_setup
 from lx_anonymizer.video_processing import video_utils
@@ -114,18 +113,17 @@ def test_detect_video_format_success_and_failure(
     }
 
     captured_cmd: list[str] = []
-    captured_kwargs: dict[str, object] = {}
+    captured_timeouts: list[float] = []
 
-    def fake_run(*args: object, **kwargs: object) -> SimpleNamespace:
-        captured_cmd.extend(cast(list[str], args[0]))
-        captured_kwargs.update(kwargs)
-        return SimpleNamespace(stdout=json.dumps(payload))
+    def fake_run(argv: list[str], timeout: float) -> bytes:
+        captured_cmd.extend(argv)
+        captured_timeouts.append(timeout)
+        return json.dumps(payload).encode()
 
-    monkeypatch.setattr(video_utils.subprocess, "run", fake_run)
+    monkeypatch.setattr(video_utils, "run_media_command", fake_run)
     info = video_utils.detect_video_format(Path("x.mp4"))
     assert "-nostdin" not in captured_cmd
-    assert captured_kwargs["timeout"] == video_utils.DEFAULT_FFPROBE_TIMEOUT_SECONDS
-    assert captured_kwargs["stdin"] == subprocess.DEVNULL
+    assert captured_timeouts == [video_utils.DEFAULT_FFPROBE_TIMEOUT_SECONDS]
     assert info == {
         "video_codec": "h264",
         "pixel_format": "yuv420p",
@@ -136,10 +134,10 @@ def test_detect_video_format_success_and_failure(
         "can_stream_copy": True,
     }
 
-    def fake_run_fail(*args: object, **kwargs: object) -> SimpleNamespace:
-        raise subprocess.CalledProcessError(returncode=1, cmd="ffprobe")
+    def fake_run_fail(*args: object, **kwargs: object) -> bytes:
+        raise native.NativeProcessError("ffprobe failed")
 
-    monkeypatch.setattr(video_utils.subprocess, "run", fake_run_fail)
+    monkeypatch.setattr(video_utils, "run_media_command", fake_run_fail)
     fallback = video_utils.detect_video_format(Path("x.mp4"))
     assert fallback == {
         "video_codec": "unknown",
@@ -151,10 +149,10 @@ def test_detect_video_format_success_and_failure(
         "can_stream_copy": False,
     }
 
-    def fake_run_timeout(*args: object, **kwargs: object) -> SimpleNamespace:
-        raise subprocess.TimeoutExpired(cmd="ffprobe", timeout=10.0)
+    def fake_run_timeout(*args: object, **kwargs: object) -> bytes:
+        raise native.NativeProcessError("ffprobe timed out")
 
-    monkeypatch.setattr(video_utils.subprocess, "run", fake_run_timeout)
+    monkeypatch.setattr(video_utils, "run_media_command", fake_run_timeout)
     timed_out = video_utils.detect_video_format(Path("x.mp4"))
     assert timed_out == {
         "video_codec": "unknown",
@@ -166,10 +164,10 @@ def test_detect_video_format_success_and_failure(
         "can_stream_copy": False,
     }
 
-    def fake_run_missing_keys(*args: object, **kwargs: object) -> SimpleNamespace:
-        return SimpleNamespace(stdout=json.dumps({}))
+    def fake_run_missing_keys(*args: object, **kwargs: object) -> bytes:
+        return b"{}"
 
-    monkeypatch.setattr(video_utils.subprocess, "run", fake_run_missing_keys)
+    monkeypatch.setattr(video_utils, "run_media_command", fake_run_missing_keys)
     missing_keys = video_utils.detect_video_format(Path("x.mp4"))
     assert missing_keys["width"] == 0
     assert missing_keys["height"] == 0
@@ -203,68 +201,46 @@ def test_detect_video_frame_rate_success_and_fallback(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     captured_cmd: list[str] = []
-    captured_kwargs: dict[str, object] = {}
+    captured_timeouts: list[float] = []
 
-    def fake_run(*args: object, **kwargs: object) -> SimpleNamespace:
-        captured_cmd.extend(cast(list[str], args[0]))
-        captured_kwargs.update(kwargs)
-        return SimpleNamespace(
-            stdout=json.dumps({"streams": [{"avg_frame_rate": "30000/1001"}]})
-        )
+    def fake_run(argv: list[str], timeout: float) -> bytes:
+        captured_cmd.extend(argv)
+        captured_timeouts.append(timeout)
+        return b'{"streams": [{"avg_frame_rate": "30000/1001"}]}'
 
-    monkeypatch.setattr(video_utils.subprocess, "run", fake_run)
+    monkeypatch.setattr(video_utils, "run_media_command", fake_run)
     frame_rate = video_utils.detect_video_frame_rate(Path("x.mp4"))
 
     assert math.isclose(frame_rate, 29.97002997002997)
     assert "-nostdin" not in captured_cmd
-    assert captured_kwargs["timeout"] == video_utils.DEFAULT_FFPROBE_TIMEOUT_SECONDS
-    assert captured_kwargs["stdin"] == subprocess.DEVNULL
+    assert captured_timeouts == [video_utils.DEFAULT_FFPROBE_TIMEOUT_SECONDS]
 
-    def fake_run_no_streams(*args: object, **kwargs: object) -> SimpleNamespace:
-        return SimpleNamespace(stdout=json.dumps({"streams": []}))
+    def fake_run_no_streams(*args: object, **kwargs: object) -> bytes:
+        return b'{"streams": []}'
 
-    monkeypatch.setattr(video_utils.subprocess, "run", fake_run_no_streams)
+    monkeypatch.setattr(video_utils, "run_media_command", fake_run_no_streams)
     assert math.isclose(
         video_utils.detect_video_frame_rate(Path("x.mp4"), default_frame_rate=24.0),
         24.0,
     )
 
-    def fake_run_fail(*args: object, **kwargs: object) -> SimpleNamespace:
-        raise subprocess.CalledProcessError(returncode=1, cmd="ffprobe")
+    def fake_run_fail(*args: object, **kwargs: object) -> bytes:
+        raise native.NativeProcessError("ffprobe failed")
 
-    monkeypatch.setattr(video_utils.subprocess, "run", fake_run_fail)
+    monkeypatch.setattr(video_utils, "run_media_command", fake_run_fail)
     assert math.isclose(
         video_utils.detect_video_frame_rate(Path("x.mp4"), default_frame_rate=0.0),
         video_utils.DEFAULT_VIDEO_FRAME_RATE,
     )
 
 
-def test_named_pipe_context_cleans_up(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    temp_root = tmp_path / "pipes"
-    temp_root.mkdir()
-    made = {"i": 0}
-
-    def fake_mkdtemp(prefix: str) -> str:
-        made["i"] += 1
-        p = temp_root / f"{prefix}{made['i']}"
-        p.mkdir()
-        return str(p)
-
-    def fake_mkfifo(path: Path) -> None:
-        path.touch()
-
-    monkeypatch.setattr(video_utils.tempfile, "mkdtemp", fake_mkdtemp)
-    monkeypatch.setattr(video_utils.os, "mkfifo", fake_mkfifo)
-
-    with video_utils.named_pipe(".mkv") as pipe_path:
-        assert pipe_path.name == "stream.mkv"
-        assert pipe_path.exists()
-        parent = pipe_path.parent
-
-    assert not pipe_path.exists()
-    assert not parent.exists()
+def test_named_pipe_context_cleans_up(tmp_path: Path) -> None:
+    with video_attempt(tmp_path / "output.mp4", "test-pipe") as attempt:
+        pipe = Path(attempt.create_fifo("stream", ".mkv"))
+        assert pipe.is_fifo()
+        assert pipe.parent.parent == tmp_path
+    assert not pipe.exists()
+    assert not pipe.parent.exists()
 
 
 def test_box_operations_core_behaviors() -> None:

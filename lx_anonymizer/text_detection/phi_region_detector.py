@@ -10,6 +10,7 @@ import cv2
 import numpy as np
 from PIL import Image
 
+from lx_anonymizer._native import native
 from lx_anonymizer.config import settings
 from lx_anonymizer.runtime_types import Box as Box
 from lx_anonymizer.runtime_types import Cv2DnnModule, DnnNet
@@ -150,34 +151,12 @@ class CustomPhiRegionDetector:
         rows: np.ndarray,
         transform: _InputTransform,
     ) -> tuple[list[tuple[int, int, int, int]], list[float]]:
-        boxes: list[tuple[int, int, int, int]] = []
-        scores: list[float] = []
+        return native.phi_rows_to_boxes_native(
+            np.ascontiguousarray(rows, dtype=np.float32), transform.to_native(),
+            self.config.confidence_threshold, self.config.score_format, self.config.box_format,
+            sorted(self.config.allowed_class_ids),
+        )
 
-        for row in rows:
-            if row.shape[0] < 5:
-                continue
-
-            score, class_id = _score_row(row, self.config.score_format)
-            if score < self.config.confidence_threshold:
-                continue
-            if (
-                self.config.allowed_class_ids
-                and class_id not in self.config.allowed_class_ids
-            ):
-                continue
-
-            box = _convert_box(
-                row[:4],
-                transform=transform,
-                box_format=self.config.box_format,
-            )
-            if box is None:
-                continue
-
-            boxes.append(box)
-            scores.append(score)
-
-        return boxes, scores
 
 
 _cached_config: PhiRegionDetectorConfig | None = None
@@ -252,16 +231,7 @@ def _get_cached_detector(config: PhiRegionDetectorConfig) -> CustomPhiRegionDete
 
 
 def _parse_class_ids(value: str) -> frozenset[int]:
-    if not value.strip():
-        return frozenset()
-
-    class_ids: set[int] = set()
-    for raw_part in value.split(","):
-        part = raw_part.strip()
-        if not part:
-            continue
-        class_ids.add(int(part))
-    return frozenset(class_ids)
+    return frozenset(native.phi_class_ids(value))
 
 
 def _sha256_file(path: Path, chunk_size: int = 1024 * 1024) -> str:
@@ -298,20 +268,13 @@ def _as_detection_rows(outputs: object) -> np.ndarray:
     if not arrays:
         return np.empty((0, 0), dtype=np.float32)
 
+    if len(arrays) == 1:
+        return np.ascontiguousarray(arrays[0])
     return np.concatenate(arrays, axis=0)
 
 
 def _score_row(row: np.ndarray, score_format: ScoreFormat) -> tuple[float, int]:
-    if score_format == "objectness" and row.shape[0] >= 6:
-        class_scores = row[5:]
-        class_idx = int(np.argmax(class_scores)) if class_scores.size else 0
-        class_score = float(class_scores[class_idx]) if class_scores.size else 1.0
-        return float(row[4]) * class_score, class_idx
-
-    class_scores = row[4:]
-    class_idx = int(np.argmax(class_scores)) if class_scores.size else 0
-    score = float(class_scores[class_idx]) if class_scores.size else 0.0
-    return score, class_idx
+    return native.phi_score_row([float(value) for value in row], score_format)
 
 
 @dataclass(frozen=True)
@@ -325,6 +288,13 @@ class _InputTransform:
     offset_y: int
 
 
+    def to_native(self) -> tuple[int, int, int, float, float, int, int]:
+        return (
+            self.image_width, self.image_height, self.input_size,
+            self.scale_x, self.scale_y, self.offset_x, self.offset_y,
+        )
+
+
 def _prepare_model_input(
     rgb: np.ndarray,
     *,
@@ -335,41 +305,14 @@ def _prepare_model_input(
     if image_width <= 0 or image_height <= 0:
         raise CustomPhiRegionDetectorError("PHI detector input image must not be empty")
 
+    fields, size = native.phi_input_transform(image_width, image_height, input_size, resize_mode)
+    transform = _InputTransform(*fields)
+    resized = Image.fromarray(rgb).resize(size, Image.Resampling.BILINEAR)
     if resize_mode == "stretch":
-        resized = np.asarray(
-            Image.fromarray(rgb).resize(
-                (input_size, input_size), Image.Resampling.BILINEAR
-            )
-        )
-        return resized, _InputTransform(
-            image_width=image_width,
-            image_height=image_height,
-            input_size=input_size,
-            scale_x=input_size / image_width,
-            scale_y=input_size / image_height,
-            offset_x=0,
-            offset_y=0,
-        )
-
-    scale = min(input_size / image_width, input_size / image_height)
-    resized_width = max(1, min(input_size, round(image_width * scale)))
-    resized_height = max(1, min(input_size, round(image_height * scale)))
-    offset_x = (input_size - resized_width) // 2
-    offset_y = (input_size - resized_height) // 2
-    resized_image = Image.fromarray(rgb).resize(
-        (resized_width, resized_height), Image.Resampling.BILINEAR
-    )
+        return np.asarray(resized), transform
     canvas = Image.new("RGB", (input_size, input_size), (114, 114, 114))
-    canvas.paste(resized_image, (offset_x, offset_y))
-    return np.asarray(canvas), _InputTransform(
-        image_width=image_width,
-        image_height=image_height,
-        input_size=input_size,
-        scale_x=scale,
-        scale_y=scale,
-        offset_x=offset_x,
-        offset_y=offset_y,
-    )
+    canvas.paste(resized, (transform.offset_x, transform.offset_y))
+    return np.asarray(canvas), transform
 
 
 def _convert_box(
@@ -378,38 +321,8 @@ def _convert_box(
     transform: _InputTransform,
     box_format: BoxFormat,
 ) -> tuple[int, int, int, int] | None:
-    values = [float(value) for value in coords]
-    normalized = max(abs(value) for value in values) <= 1.5
-
-    if box_format == "xyxy":
-        x1, y1, x2, y2 = values
-    else:
-        cx, cy, width, height = values
-        x1 = cx - width / 2
-        y1 = cy - height / 2
-        x2 = cx + width / 2
-        y2 = cy + height / 2
-
-    if normalized:
-        x1 *= transform.input_size
-        x2 *= transform.input_size
-        y1 *= transform.input_size
-        y2 *= transform.input_size
-
-    x1 = (x1 - transform.offset_x) / transform.scale_x
-    x2 = (x2 - transform.offset_x) / transform.scale_x
-    y1 = (y1 - transform.offset_y) / transform.scale_y
-    y2 = (y2 - transform.offset_y) / transform.scale_y
-
-    left = max(0, min(int(round(x1)), transform.image_width))
-    top = max(0, min(int(round(y1)), transform.image_height))
-    right = max(0, min(int(round(x2)), transform.image_width))
-    bottom = max(0, min(int(round(y2)), transform.image_height))
-
-    if right <= left or bottom <= top:
-        return None
-
-    return left, top, right, bottom
+    x1, y1, x2, y2 = (float(value) for value in coords)
+    return native.phi_convert_box((x1, y1, x2, y2), transform.to_native(), box_format)
 
 
 def _nms_boxes(
@@ -417,19 +330,4 @@ def _nms_boxes(
     scores: list[float],
     nms_threshold: float,
 ) -> list[tuple[int, int, int, int]]:
-    if not boxes:
-        return []
-
-    cv_boxes = [[x1, y1, x2 - x1, y2 - y1] for x1, y1, x2, y2 in boxes]
-    indices = cv2_dnn.NMSBoxes(
-        cv_boxes,
-        scores,
-        score_threshold=0.0,
-        nms_threshold=nms_threshold,
-    )
-
-    if len(indices) == 0:
-        return []
-
-    flattened = np.asarray(indices).reshape(-1)
-    return [boxes[int(index)] for index in flattened]
+    return native.phi_nms_native(boxes, scores, nms_threshold)

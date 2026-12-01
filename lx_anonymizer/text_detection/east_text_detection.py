@@ -18,6 +18,7 @@ import numpy as np
 from lx_dtypes.models.contracts.text_detection import EastDetectionConfidenceCore
 from PIL import Image
 
+from lx_anonymizer._native import native
 from lx_anonymizer.region_processing.box_operations import extend_boxes_if_needed
 from lx_anonymizer.runtime_types import Box, Cv2DnnModule
 from lx_anonymizer.setup.custom_logger import get_logger
@@ -243,40 +244,14 @@ def non_max_suppression_with_indices(
     if boxes.size == 0:
         return np.empty((0, 4), dtype=np.int32), np.empty((0,), dtype=np.int32)
 
-    if boxes.dtype.kind in {"i", "u"}:
-        boxes = boxes.astype(np.float32)
-
-    x1 = boxes[:, 0]
-    y1 = boxes[:, 1]
-    x2 = boxes[:, 2]
-    y2 = boxes[:, 3]
-
-    area = np.maximum(0.0, x2 - x1 + 1) * np.maximum(0.0, y2 - y1 + 1)
-    idxs = np.argsort(probs if probs is not None else y2)
-
-    picked: list[int] = []
-
-    while idxs.size > 0:
-        last = idxs[-1]
-        picked.append(int(last))
-        idxs = idxs[:-1]
-
-        if idxs.size == 0:
-            break
-
-        xx1 = np.maximum(x1[last], x1[idxs])
-        yy1 = np.maximum(y1[last], y1[idxs])
-        xx2 = np.minimum(x2[last], x2[idxs])
-        yy2 = np.minimum(y2[last], y2[idxs])
-
-        w = np.maximum(0.0, xx2 - xx1 + 1)
-        h = np.maximum(0.0, yy2 - yy1 + 1)
-
-        overlap = (w * h) / np.maximum(area[idxs], 1e-8)
-        idxs = idxs[overlap <= overlap_thresh]
-
-    picked_arr = np.array(picked, dtype=np.int32)
-    return boxes[picked_arr].astype(np.int32), picked_arr
+    if boxes.ndim != 2 or boxes.shape[1] != 4:
+        raise ValueError("EAST boxes must have shape (N, 4)")
+    use_float32 = boxes.dtype.kind in "iu" or boxes.dtype == np.float32
+    coords = [(float(a), float(b), float(c), float(d)) for a, b, c, d in boxes]
+    scores = [float(score) for score in probs] if probs is not None else []
+    picked = native.east_nms_native(coords, scores, probs is not None, use_float32, overlap_thresh)
+    indices = np.asarray(picked, dtype=np.int32)
+    return boxes[indices].astype(np.int32), indices
 
 
 def clip_box_to_image(
@@ -284,17 +259,11 @@ def clip_box_to_image(
     image_width: int,
     image_height: int,
 ) -> Box | None:
-    start_x, start_y, end_x, end_y = box
+    return native.east_clip_box_native(box, image_width, image_height)
 
-    start_x = max(0, min(start_x, image_width - 1))
-    start_y = max(0, min(start_y, image_height - 1))
-    end_x = max(0, min(end_x, image_width - 1))
-    end_y = max(0, min(end_y, image_height - 1))
 
-    if end_x <= start_x or end_y <= start_y:
-        return None
-
-    return (start_x, start_y, end_x, end_y)
+def _detection_tuple(detection: Detection) -> tuple[int, int, int, int, float]:
+    return (*detection.to_box(), detection.confidence)
 
 
 def merge_close_detections(
@@ -302,40 +271,18 @@ def merge_close_detections(
     horizontal_threshold: int = 10,
     line_threshold: int = 5,
 ) -> list[Detection]:
-    if not detections:
-        return []
-
-    merged: list[Detection] = []
-    current = detections[0]
-
-    for det in detections[1:]:
-        same_line = abs(det.start_y - current.start_y) < line_threshold
-        close_horizontally = abs(det.start_x - current.end_x) < horizontal_threshold
-
-        if same_line and close_horizontally:
-            current = Detection(
-                start_x=current.start_x,
-                start_y=min(current.start_y, det.start_y),
-                end_x=max(current.end_x, det.end_x),
-                end_y=max(current.end_y, det.end_y),
-                confidence=max(current.confidence, det.confidence),
-            )
-        else:
-            merged.append(current)
-            current = det
-
-    merged.append(current)
-    return merged
+    return [Detection(*item) for item in native.east_merge_native(
+        [_detection_tuple(det) for det in detections], horizontal_threshold, line_threshold
+    )]
 
 
 def sort_detections(
     detections: list[Detection],
     vertical_threshold: int = 10,
 ) -> list[Detection]:
-    return sorted(
-        detections,
-        key=lambda d: (round(d.start_y / max(vertical_threshold, 1)), d.start_x),
-    )
+    return [Detection(*item) for item in native.east_sort_native(
+        [_detection_tuple(det) for det in detections], vertical_threshold
+    )]
 
 
 def east_text_detection(
@@ -367,8 +314,6 @@ def east_text_detection(
 
     orig_h, orig_w = orig.shape[:2]
     new_w, new_h = width, height
-    r_w = orig_w / float(new_w)
-    r_h = orig_h / float(new_h)
 
     image = cv2.resize(orig, (new_w, new_h))
     H, W = image.shape[:2]
@@ -389,111 +334,15 @@ def east_text_detection(
     net.setInput(blob)
     scores, geometry = net.forward(layer_names)
 
-    num_rows, num_cols = scores.shape[2:4]
-    rects: list[Box] = []
-    confidences: list[float] = []
-
-    for y in range(num_rows):
-        scores_data = scores[0, 0, y]
-        x_data0 = geometry[0, 0, y]
-        x_data1 = geometry[0, 1, y]
-        x_data2 = geometry[0, 2, y]
-        x_data3 = geometry[0, 3, y]
-        angles_data = geometry[0, 4, y]
-
-        for x in range(num_cols):
-            score = float(scores_data[x])
-            if score < min_confidence:
-                continue
-
-            offset_x, offset_y = x * 4.0, y * 4.0
-            angle = float(angles_data[x])
-            cos = float(np.cos(angle))
-            sin = float(np.sin(angle))
-
-            h = float(x_data0[x] + x_data2[x])
-            w = float(x_data1[x] + x_data3[x])
-
-            if w <= 0 or h <= 0:
-                continue
-
-            end_x = int(offset_x + (cos * x_data1[x]) + (sin * x_data2[x]))
-            end_y = int(offset_y - (sin * x_data1[x]) + (cos * x_data2[x]))
-            start_x = int(end_x - w)
-            start_y = int(end_y - h)
-
-            rects.append((start_x, start_y, end_x, end_y))
-            confidences.append(score)
-
-    if not rects:
-        return [], "[]"
-
-    rects_np = np.array(rects, dtype=np.int32)
-    confidences_np = np.array(confidences, dtype=np.float32)
-
-    nms_boxes, selected_indices = non_max_suppression_with_indices(
-        rects_np,
-        probs=confidences_np,
-        overlap_thresh=0.2,
-    )
-
-    detections: list[Detection] = []
-
-    min_width = 15
-    max_width = int(orig_w * 0.3)
-    min_height = 8
-    max_height = int(orig_h * 0.1)
-
-    for box, original_idx in zip(nms_boxes, selected_indices, strict=False):
-        start_x, start_y, end_x, end_y = box.tolist()
-
-        # Scale back to original image.
-        scaled_box = (
-            int(start_x * r_w),
-            int(start_y * r_h),
-            int(end_x * r_w),
-            int(end_y * r_h),
+    detections = [
+        Detection(*item)
+        for item in native.east_postprocess_native(
+            scores, geometry, min_confidence, (orig_w, orig_h, new_w, new_h)
         )
-
-        clipped = clip_box_to_image(scaled_box, orig_w, orig_h)
-        if clipped is None:
-            continue
-
-        c_start_x, c_start_y, c_end_x, c_end_y = clipped
-        det = Detection(
-            start_x=c_start_x,
-            start_y=c_start_y,
-            end_x=c_end_x,
-            end_y=c_end_y,
-            confidence=float(confidences_np[original_idx]),
-        )
-
-        width_px = det.width
-        height_px = det.height
-
-        if not (
-            min_width <= width_px <= max_width
-            and min_height <= height_px <= max_height
-            and (width_px / max(height_px, 1)) < 15
-        ):
-            continue
-
-        detections.append(det)
-
+    ]
     if not detections:
         return [], "[]"
 
-    vertical_threshold = max(2, int(0.03 * orig_h))
-    horizontal_threshold = max(2, int(0.03 * orig_w))
-
-    detections = sort_detections(detections, vertical_threshold=vertical_threshold)
-    detections = merge_close_detections(
-        detections,
-        horizontal_threshold=horizontal_threshold,
-        line_threshold=5,
-    )
-
-    # Your helper works on tuples, so convert back and forth.
     extended_boxes = extend_boxes_if_needed(
         orig,
         [d.to_box() for d in detections],

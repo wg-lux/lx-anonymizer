@@ -31,6 +31,24 @@ entrypoints:
 - name: Native box geometry
   file: test_native_box_operations.py
   purpose: Golden box geometry, expand_roi clamping and NativeValidationError invariants
+- name: Native detector and OCR postprocessing
+  file: test_imaging_detector_golden.py
+  purpose: Golden geometry, scores, ROI and OCR conversion through Python facades
+- name: DICOM de-identification goldens
+  file: test_dicom_golden.py
+  purpose: Stable identifiers, nested DICOM policy, pixel parity and artifact verification
+- name: PHI text goldens
+  file: test_phi_text_golden.py
+  purpose: Report and overlay parsing and redaction at the Python boundary
+- name: Video planning goldens
+  file: test_video_planning_golden.py
+  purpose: Facade parity for filters, budget, ffprobe parsing, encoder argv, mask plans and frame removal
+- name: Video fault injection
+  file: test_video_fault_injection.py
+  purpose: Killed, hung and interrupted FFmpeg, FIFO readers and partial-output cleanup
+- name: Fake media tools
+  file: media_tool_fakes.py
+  purpose: PATH-installed fake ffmpeg/ffprobe executables for facade-level tests
 - name: Pytest fixtures
   file: conftest.py
   purpose: Common video probe mocking

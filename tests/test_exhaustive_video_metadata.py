@@ -2,6 +2,7 @@
 """Exhaustive coverage with real decoding and deterministic OCR boundaries."""
 
 import threading
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from fractions import Fraction
 from pathlib import Path
@@ -107,11 +108,11 @@ def test_exhaustive_analysis_collects_single_frame_overlay(
     assert cleaner.frame_observations[overlay_index].ocr_roi is None
     assert recognize.call_count == (2 if overlay_index in (0, 60) else 3)
     assert detect.call_count == 13
-    assert cleaner._phi_frames_processed == 13
+    assert cleaner._state.phi_frames_processed == 13
     assert all(shape == (48, 64, 3) for shape in shape_seen)
     extract.assert_called_once_with("Anna Muster")
-    assert cleaner._previous_ocr_frame is None
-    assert cleaner._previous_ocr_result is None
+    assert cleaner._state.previous_ocr_frame is None
+    assert cleaner._state.previous_ocr_result is None
 
 
 def test_changed_pixel_never_reuses_ocr_and_metadata_cache_is_bounded() -> None:
@@ -140,11 +141,11 @@ def test_changed_pixel_never_reuses_ocr_and_metadata_cache_is_bounded() -> None:
     # Assert: OCR sees every changed image; extraction reuses only exact text.
     assert recognize.call_count == 4
     assert extract.call_count == 3
-    assert len(cleaner._metadata_text_cache) == 2
+    assert len(cleaner._state.metadata_text_cache) == 2
     assert cleaner.sensitive_meta.first_name == "Anna"
     cleaner._reset_run_state()
-    assert not cleaner._metadata_text_cache
-    assert cleaner._previous_ocr_frame is None
+    assert not cleaner._state.metadata_text_cache
+    assert cleaner._state.previous_ocr_frame is None
 
 
 @pytest.mark.parametrize("expected_count", [0, 2, 4])
@@ -229,15 +230,15 @@ def test_analysis_cap_returns_metadata_and_releases_invocation(
     process.assert_called_once()
     assert result_path == source
     assert metadata["first_name"] == "Anna"
-    coverage = cleaner._metadata_analysis
+    coverage = cleaner._state.metadata_analysis
     assert coverage is not None
     assert coverage.complete is False
     assert coverage.inspected_frame_numbers == [0]
     assert coverage.cap_reason == "deadline_exceeded"
     assert metadata["metadata_analysis"] == coverage.model_dump(mode="json")
     assert source.read_bytes() == original_bytes
-    assert cleaner._previous_ocr_frame is None
-    assert cleaner._previous_ocr_result is None
+    assert cleaner._state.previous_ocr_frame is None
+    assert cleaner._state.previous_ocr_result is None
     assert cleaner._run_lock.acquire(blocking=False)
     cleaner._run_lock.release()
 
@@ -311,7 +312,7 @@ def test_projected_cap_probes_timeline_and_finds_name_at_last_frame(
         )
     # Assert: useful metadata survives; no claim is made about uninspected frames.
     assert metadata["first_name"] == "Anna"
-    coverage = cleaner._metadata_analysis
+    coverage = cleaner._state.metadata_analysis
     assert coverage is not None
     assert coverage.mode == "interval_sampled"
     assert coverage.complete is False
@@ -338,6 +339,92 @@ def test_observation_capacity_fails_loudly(tmp_path: Path) -> None:
             source, None, None, Fraction(25, 1), technique="extract_only"
         )
     assert len(cleaner.frame_observations) == 2
+
+
+def test_parallel_video_invocations_keep_native_state_isolated(tmp_path: Path) -> None:
+    first_dir = tmp_path / "first"
+    first_dir.mkdir()
+    second_dir = tmp_path / "second"
+    second_dir.mkdir()
+    first_source = _source(first_dir, overlay_index=0, count=1)
+    second_source = _source(second_dir, overlay_index=0, count=1)
+    both_in_ocr = threading.Barrier(2, timeout=10)
+
+    def analyze(source: Path, first_name: str) -> tuple[object, list[str]]:
+        cleaner = _cleaner()
+
+        def recognize(_frame: ImageArray) -> tuple[str, float, dict[str, object]]:
+            both_in_ocr.wait()
+            return first_name, 0.9, {}
+
+        with (
+            patch.object(cleaner.frame_ocr, "extract_text_with_rapidocr", side_effect=recognize),
+            patch.object(cleaner, "_unified_metadata_extract", return_value={"first_name": first_name}),
+            patch.object(cleaner, "_detect_phi_regions_for_frame", return_value=[]),
+        ):
+            _, metadata = cleaner.clean_video(
+                source, None, None, Fraction(25), technique="extract_only"
+            )
+        return metadata["first_name"], [item.ocr_text for item in cleaner.frame_observations]
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        first = pool.submit(analyze, first_source, "Anna")
+        second = pool.submit(analyze, second_source, "Maria")
+        assert first.result() == ("Anna", ["Anna"])
+        assert second.result() == ("Maria", ["Maria"])
+
+
+@pytest.mark.parametrize("fail_first_run", [False, True])
+def test_video_invocations_replace_native_state(
+    tmp_path: Path, fail_first_run: bool
+) -> None:
+    first_dir = tmp_path / "first"
+    first_dir.mkdir()
+    second_dir = tmp_path / "second"
+    second_dir.mkdir()
+    first_source = _source(first_dir, overlay_index=0, count=3)
+    second_source = _source(second_dir, overlay_index=-1, count=1)
+    cleaner = _cleaner()
+    cleaner.sampling_profile = replace(
+        cleaner.sampling_profile, max_retained_observations=2 if fail_first_run else 3
+    )
+
+    def recognize(frame: ImageArray) -> tuple[str, float, dict[str, object]]:
+        return ("First video" if frame[2, 2, 0] else "", 0.9, {})
+
+    with (
+        patch.object(cleaner.frame_ocr, "extract_text_with_rapidocr", side_effect=recognize),
+        patch.object(cleaner, "_unified_metadata_extract", return_value={"first_name": "Anna"}),
+        patch.object(cleaner, "_detect_phi_regions_for_frame", return_value=[]),
+    ):
+        if fail_first_run:
+            with pytest.raises(VideoAnonymizationError, match="capacity exceeded"):
+                cleaner.clean_video(
+                    first_source, None, None, Fraction(25), technique="extract_only"
+                )
+        else:
+            cleaner.clean_video(
+                first_source, None, None, Fraction(25), technique="extract_only"
+            )
+        first_state = cleaner._state
+        assert first_state.total_frames == 3
+        assert first_state.sensitive_meta.first_name == "Anna"
+        assert first_state.previous_ocr_frame is None
+        assert first_state.previous_ocr_result is None
+        first_state.record_llm_call("First video")
+
+        _, metadata = cleaner.clean_video(
+            second_source, None, None, Fraction(25), technique="extract_only"
+        )
+
+    assert cleaner._state is not first_state
+    assert cleaner.current_video_total_frames == 1
+    assert cleaner._state.llm_calls == 0
+    assert not cleaner._state.has_seen_llm_text("First video")
+    assert not cleaner._state.metadata_text_cache
+    assert metadata.get("first_name") != "Anna"
+    assert [item.ocr_text for item in cleaner.frame_observations] == [""]
+    assert [item.ocr_text for item in first_state.frame_collection] == ["First video"]
 
 
 @pytest.mark.parametrize(

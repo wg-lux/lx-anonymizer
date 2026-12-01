@@ -10,6 +10,7 @@ from lx_dtypes.models.contracts.text_detection import (
     OcrTextBoxCore,
     PixelBoundingBoxCore,
 )
+from lx_anonymizer._native import native
 from lx_anonymizer.region_processing.box_operations import Box, OcrResult
 from lx_anonymizer.setup.custom_logger import get_logger
 from lx_anonymizer.ocr.ocr import tesseract_full_image_ocr
@@ -100,17 +101,7 @@ class SensitiveRegionCropper:
     # Füge in der Klasse SensitiveRegionCropper hinzu:
 
     def _enclosing_box(self, boxes: Iterable[Box]) -> Box:
-        """
-        Enclosing-Box-Helfer: Boxen im Format (x1, y1, x2, y2).
-        """
-        boxes = list(boxes)
-        if not boxes:
-            return (0, 0, 0, 0)
-        x1 = min(b[0] for b in boxes)
-        y1 = min(b[1] for b in boxes)
-        x2 = max(b[2] for b in boxes)
-        y2 = max(b[3] for b in boxes)
-        return (x1, y1, x2, y2)
+        return native.region_enclosing_box(list(boxes))
 
     def _create_bounding_boxes_recursive(
         self,
@@ -120,95 +111,9 @@ class SensitiveRegionCropper:
         depth: int = 0,
         max_depth: int = 10,
     ) -> list[Box]:
-        """
-        Rekursive Zerlegung einer Menge von (x, y, w, h)-Boxen in kleinere
-        Enclosing-Boxes, indem entlang einer Achse bei ausreichend großen Lücken
-        gesplittet wird. Achse wechselt pro Rekursionsschritt (x -> y -> x ...).
-
-        Args:
-            boxes: Liste von (x, y, w, h).
-            axis: 'x' (horizontal clustern) oder 'y' (vertikal clustern).
-            gap_threshold: minimale Lücke (in Pixeln), um zu splitten.
-            depth: aktuelle Rekursionstiefe.
-            max_depth: Sicherheitslimit gegen Pathologien.
-
-        Returns:
-            Liste von (x1, y1, x2, y2)-Bounding-Boxes.
-        """
-        if not boxes:
-            return []
-        if len(boxes) == 1 or depth >= max_depth:
-            return [self._enclosing_box(boxes)]
-
-        if gap_threshold is None:
-            # konservativ: halbiere merge_distance, aber min. 8 px
-            gap_threshold = max(8, self.merge_distance // 2)
-
-        # Sortiere Boxen entlang Achse und berechne Lücken
-        if axis == "x":
-            boxes_sorted = sorted(boxes, key=lambda b: (b[0], b[1]))
-            # gap = linker Rand des nächsten - rechter Rand des vorherigen
-            gaps: list[tuple[int, int]] = []
-            for i in range(len(boxes_sorted) - 1):
-                left = boxes_sorted[i]
-                right = boxes_sorted[i + 1]
-                gap = right[0] - left[2]
-                gaps.append((gap, i))
-        else:  # axis == "y"
-            boxes_sorted = sorted(boxes, key=lambda b: (b[1], b[0]))
-            # gap = oberer Rand des nächsten - unterer Rand des vorherigen
-            gaps = []
-            for i in range(len(boxes_sorted) - 1):
-                top = boxes_sorted[i]
-                bottom = boxes_sorted[i + 1]
-                gap = bottom[1] - top[3]
-                gaps.append((gap, i))
-
-        # Finde größte Lücke über Schwellwert
-        split_index = None
-        max_gap = -1
-        for gap, i in gaps:
-            if gap > gap_threshold and gap > max_gap:
-                max_gap = gap
-                split_index = i
-
-        if split_index is not None:
-            # Splitte in zwei Cluster und rekursiv weiter
-            left_cluster = boxes_sorted[: split_index + 1]
-            right_cluster = boxes_sorted[split_index + 1 :]
-
-            next_axis = "y" if axis == "x" else "x"
-
-            left_boxes = self._create_bounding_boxes_recursive(
-                left_cluster,
-                axis=next_axis,
-                gap_threshold=gap_threshold,
-                depth=depth + 1,
-                max_depth=max_depth,
-            )
-            right_boxes = self._create_bounding_boxes_recursive(
-                right_cluster,
-                axis=next_axis,
-                gap_threshold=gap_threshold,
-                depth=depth + 1,
-                max_depth=max_depth,
-            )
-            return left_boxes + right_boxes
-
-        # Keine ausreichend große Lücke auf dieser Achse -> Versuche einmal die andere Achse
-        if depth == 0:
-            other_axis = "y" if axis == "x" else "x"
-            alt = self._create_bounding_boxes_recursive(
-                boxes,
-                axis=other_axis,
-                gap_threshold=gap_threshold,
-                depth=depth + 1,
-                max_depth=max_depth,
-            )
-            return alt
-
-        # Keine sinnvolle weitere Zerlegung -> eine Enclosing-Box
-        return [self._enclosing_box(boxes)]
+        return native.region_split_recursive(
+            boxes, axis, gap_threshold, self.merge_distance, depth, max_depth
+        )
 
     def detect_sensitive_regions(
         self,
@@ -306,36 +211,7 @@ class SensitiveRegionCropper:
         start_pos: int = 0,
         end_pos: int = 0,
     ) -> list[Box]:
-        """
-        Findet Word-Boxes, die einem bestimmten Text entsprechen.
-        """
-        matching_boxes: list[Box] = []
-        target_words = target_text.lower().split()
-
-        # Einfacher Ansatz: Suche nach aufeinanderfolgenden Words
-        for i, (word, bbox) in enumerate(word_boxes):
-            if word.lower() in target_words:
-                matching_boxes.append(bbox)
-
-                # Versuche, aufeinanderfolgende passende Words zu finden
-                j = i + 1
-                word_idx = target_words.index(word.lower()) + 1
-
-                while (
-                    j < len(word_boxes)
-                    and word_idx < len(target_words)
-                    and word_boxes[j][0].lower() == target_words[word_idx]
-                ):
-                    matching_boxes.append(word_boxes[j][1])
-                    j += 1
-                    word_idx += 1
-
-                if (
-                    len(matching_boxes) >= len(target_words) / 2
-                ):  # Mindestens 50% der Words gefunden
-                    break
-
-        return matching_boxes
+        return native.region_word_span(target_text, word_boxes)
 
     def _find_patient_data_regions(
         self,
@@ -379,64 +255,13 @@ class SensitiveRegionCropper:
         return regions
 
     def _create_bounding_box(self, boxes: Sequence[Box]) -> Box:
-        """
-        Erstellt eine umschließende Bounding Box aus mehreren kleineren Boxes.
-        """
-        if not boxes:
-            return (0, 0, 0, 0)
-
-        x1 = min(box[0] for box in boxes)
-        y1 = min(box[1] for box in boxes)
-        x2 = max(box[0] + box[2] for box in boxes)  # x + width
-        y2 = max(box[1] + box[3] for box in boxes)  # y + height
-
-        return (x1, y1, x2, y2)
+        return native.region_bounding_box_xywh(boxes)
 
     def _merge_nearby_regions(self, regions: Sequence[Box]) -> list[Box]:
-        """
-        Führt benachbarte Regionen zusammen, die näher als merge_distance sind.
-        """
-        if not regions:
-            return []
-
-        merged: list[Box] = []
-        regions = sorted(regions)  # Sortiere nach x1-Koordinate
-
-        current_region = regions[0]
-
-        for next_region in regions[1:]:
-            # Prüfe, ob Regionen nah genug sind, um sie zusammenzuführen
-            if self._regions_should_merge(current_region, next_region):
-                # Führe Regionen zusammen
-                current_region = (
-                    min(current_region[0], next_region[0]),
-                    min(current_region[1], next_region[1]),
-                    max(current_region[2], next_region[2]),
-                    max(current_region[3], next_region[3]),
-                )
-            else:
-                merged.append(current_region)
-                current_region = next_region
-
-        merged.append(current_region)
-        return merged
+        return native.region_merge_nearby(regions, self.merge_distance)
 
     def _regions_should_merge(self, region1: Box, region2: Box) -> bool:
-        """
-        Bestimmt, ob zwei Regionen zusammengeführt werden sollten.
-        """
-        x1_1, y1_1, x2_1, y2_1 = region1
-        x1_2, y1_2, x2_2, y2_2 = region2
-
-        # Berechne Abstand zwischen Regionen
-        horizontal_distance = max(0, max(x1_1, x1_2) - min(x2_1, x2_2))
-        vertical_distance = max(0, max(y1_1, y1_2) - min(y2_1, y2_2))
-
-        # Führe zusammen, wenn eine der Distanzen unter dem Schwellwert liegt
-        return (
-            horizontal_distance <= self.merge_distance
-            or vertical_distance <= self.merge_distance
-        )
+        return native.region_should_merge(region1, region2, self.merge_distance)
 
     def crop_sensitive_regions(
         self, pdf_path: str, output_dir: str, page_numbers: Sequence[int] = ()

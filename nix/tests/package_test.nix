@@ -31,7 +31,19 @@ PY
         test -x ${lxAnonymizer}/bin/lx-anonymizer
         test -f ${lxAnonymizer}/${pkgs.python312.sitePackages}/lx_anonymizer/__init__.py
 
-        ${lxAnonymizer}/bin/lx-anonymizer --help | grep -F "Run the LX Anonymizer image/PDF processing pipeline."
+        ${lxAnonymizer}/bin/lx-anonymizer --help | grep -F "Anonymize medical images and reports"
+        PYTHONPATH="${lxAnonymizer}/${pkgs.python312.sitePackages}" ${pkgs.python312}/bin/python - <<'PYTHON'
+from lx_anonymizer._native import require_native_capabilities
+
+require_native_capabilities([
+    "video_process_ownership_v1",
+    "frame_cleaner_run_state_v1",
+    "report_reader_run_state_v1",
+    "frame_pixel_analysis_v1",
+    "phi_text_engine_v1",
+    "dicom_deidentify_v1",
+])
+PYTHON
       '';
     }
     {
@@ -41,13 +53,12 @@ PY
         export PATH="${pkgs.lib.makeBinPath [ pkgs.coreutils pkgs.gnugrep ]}"
 
         set +e
-        output="$(${lxAnonymizer}/bin/lx-anonymizer -i input.png 2>&1)"
+        output="$(${lxAnonymizer}/bin/lx-anonymizer image input.png 2>&1)"
         status=$?
         set -e
 
         test "$status" -eq 2
-        printf '%s\n' "$output" | grep -F "Missing optional dependency for CLI pipeline"
-        printf '%s\n' "$output" | grep -F "Install with \`pip install lx-anonymizer[ocr]\`."
+        printf '%s\n' "$output" | grep -F "The image pipeline installation is incomplete"
       '';
     }
   ];

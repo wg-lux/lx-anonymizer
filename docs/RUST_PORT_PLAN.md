@@ -1,8 +1,10 @@
 # Rust port plan: inventory and phased migration
 
-Status: phase 1 planning record, 2026-12-01. Phase 0 (deletions) done 2026-12-01. This
-plan proposes work; it does not track completion. Code, `lx_dtypes`
-contracts and the concurrency contracts stay authoritative for behaviour.
+Status: the Python entry points now use Rust for per-invocation video and
+report state, media process ownership and planning, pixel kernels, PHI text
+processing, and DICOM de-identification. The sections below preserve the original
+inventory. The Python entry points, generated extension stub, and concurrency
+contracts describe the current behavior.
 
 ## Goal and decision rule
 

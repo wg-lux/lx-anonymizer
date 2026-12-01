@@ -1,163 +1,62 @@
-import subprocess
-from typing import Any
+"""Encoder selection facade (endoreg-db imports ``VideoEncoder``).
+
+The NVENC probe runs as an owned, bounded process; encoder arguments come
+from the native video crate as argv fragments.
+"""
+
 import logging
+
+from lx_anonymizer._lx_anonymizer_native import NativeProcessError
+from lx_anonymizer._native import native
+from lx_anonymizer.video_processing.media_process import run_media_command
 
 logger = logging.getLogger(__name__)
 
+NVENC_PROBE_TIMEOUT_SECONDS = 15.0
+_PREFERRED_ENCODER_KEYS = (
+    "name",
+    "preset_param",
+    "preset_value",
+    "quality_param",
+    "quality_value",
+    "type",
+    "fallback_preset",
+)
+
 
 class VideoEncoder:
-    """
-    Select the best available encoder based on the available functions
-    """
+    """Select the best available encoder based on the available functions."""
 
-    def __init__(self):
-        """
-        Intialize Video Encoder from stored values
-        """
-        # Hardware acceleration
+    def __init__(self) -> None:
         self.nvenc_available = self._detect_nvenc_support()
         self.preferred_encoder = self._get_preferred_encoder()
 
-        # Encoder selection
-
     def _detect_nvenc_support(self) -> bool:
-        """
-        Detect if NVIDIA NVENC hardware acceleration is available.
-
-        Returns:
-            True if NVENC is available, False otherwise
-        """
+        """Probe NVENC with a one-second lavfi encode; failure means CPU."""
         try:
-            # Test NVENC availability with a minimal command (minimum size for NVENC)
-            cmd = [
-                "ffmpeg",
-                "-nostdin",
-                "-f",
-                "lavfi",
-                "-i",
-                "testsrc=duration=1:size=256x256:rate=1",
-                "-c:v",
-                "h264_nvenc",
-                "-preset",
-                "p1",
-                "-an",
-                "-f",
-                "null",
-                "-",
-            ]
-
-            result = subprocess.run(
-                cmd, capture_output=True, text=True, timeout=15, check=False
+            run_media_command(
+                native.video_nvenc_probe_argv(), NVENC_PROBE_TIMEOUT_SECONDS
             )
-
-            if result.returncode == 0:
-                logger.debug("NVENC h264 encoding test successful")
-                return True
-            else:
-                logger.debug(f"NVENC test failed: {result.stderr}")
-                return False
-
-        except (subprocess.TimeoutExpired, FileNotFoundError) as e:
-            logger.debug(f"NVENC detection failed: {e}")
+        except NativeProcessError as error:
+            logger.debug("NVENC detection failed: %s", error)
             return False
-        except Exception as e:
-            logger.warning(f"Unexpected error during NVENC detection: {e}")
-            return False
+        logger.debug("NVENC h264 encoding test successful")
+        return True
 
-    def _get_preferred_encoder(self) -> dict[str, Any]:
-        """
-        Get the preferred video encoder configuration based on available hardware.
-
-        Returns:
-            Dictionary with encoder configuration
-        """
-        if self.nvenc_available:
-            return {
-                "name": "h264_nvenc",
-                "preset_param": "-preset",
-                "preset_value": "p4",  # Medium quality/speed for NVENC (P1=fastest, P7=best quality)
-                "quality_param": "-cq",
-                "quality_value": "20",  # NVENC CQ mode (lower = better quality)
-                "type": "nvenc",
-                "fallback_preset": "p1",  # Fastest NVENC preset for fallback
-            }
-        else:
-            return {
-                "name": "libx264",
-                "preset_param": "-preset",
-                "preset_value": "veryfast",  # CPU preset
-                "quality_param": "-crf",
-                "quality_value": "18",  # CPU CRF mode
-                "type": "cpu",
-                "fallback_preset": "ultrafast",  # Fastest CPU preset for fallback
-            }
+    def _get_preferred_encoder(self) -> dict[str, str]:
+        """The ``VideoEncoderConfig`` fields for the detected hardware."""
+        values = native.video_preferred_encoder(
+            "nvenc" if self.nvenc_available else "cpu"
+        )
+        return dict(zip(_PREFERRED_ENCODER_KEYS, values, strict=True))
 
     def build_encoder_cmd(
         self, quality_mode: str = "balanced", fallback: bool = False
     ) -> list[str]:
+        """Encoder argv for ``fast``, ``balanced`` or ``quality``.
+
+        An unknown mode raises ``NativeValidationError`` (a ``ValueError``).
         """
-        Build encoder command arguments based on available hardware and quality requirements.
-
-        Args:
-            quality_mode: 'fast', 'balanced', or 'quality'
-            fallback: Whether to use fallback settings for compatibility
-
-        Returns:
-            List of FFmpeg encoder arguments
-        """
-        encoder = self.preferred_encoder
-
-        if encoder["type"] == "nvenc":
-            # NVIDIA NVENC configuration
-            if fallback:
-                preset = encoder["fallback_preset"]  # p1 - fastest
-                quality = "28"  # Lower quality for speed
-            elif quality_mode == "fast":
-                preset = "p2"  # Faster preset
-                quality = "25"
-            elif quality_mode == "quality":
-                preset = "p6"  # Higher quality preset
-                quality = "18"
-            else:  # balanced
-                preset = encoder["preset_value"]  # p4
-                quality = encoder["quality_value"]  # 20
-
-            return [
-                "-c:v",
-                encoder["name"],
-                encoder["preset_param"],
-                preset,
-                encoder["quality_param"],
-                quality,
-                "-gpu",
-                "0",  # Use first GPU
-                "-rc",
-                "vbr",  # Variable bitrate
-                "-profile:v",
-                "high",
-            ]
-        else:
-            # CPU libx264 configuration
-            if fallback:
-                preset = encoder["fallback_preset"]  # ultrafast
-                quality = "23"  # Lower quality for speed
-            elif quality_mode == "fast":
-                preset = "faster"
-                quality = "20"
-            elif quality_mode == "quality":
-                preset = "slow"
-                quality = "15"
-            else:  # balanced
-                preset = encoder["preset_value"]  # veryfast
-                quality = encoder["quality_value"]  # 18
-
-            return [
-                "-c:v",
-                encoder["name"],
-                encoder["preset_param"],
-                preset,
-                encoder["quality_param"],
-                quality,
-                "-profile:v",
-                "high",
-            ]
+        return native.video_encoder_args(
+            self.preferred_encoder["type"], quality_mode, fallback
+        )

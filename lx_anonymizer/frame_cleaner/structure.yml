@@ -3,14 +3,14 @@ tier: service
 path: lx_anonymizer/frame_cleaner
 parent: ../structure.yml
 summary: Analyze and anonymize one immutable video source into an unpublished attempt-owned candidate.
-  FrameCleaner carries mutable per-video state.
+  FrameCleaner creates a fresh native analysis state for each video.
 responsibilities:
 - Public frame-cleaning API
 - Metadata and masking orchestration
 - Attempt-local video analysis
 boundaries:
 - Do not add durable persistence, publication, leases or retry authority; endoreg-db owns them.
-- One FrameCleaner per attempt; concurrent use of one mutable instance is prohibited.
+- Use one FrameCleaner per attempt and reject concurrent reuse of its model components.
 - Integrity failures must raise; partial artifacts must never become apparent success.
 entrypoints:
 - name: FrameCleaner
@@ -30,6 +30,7 @@ entrypoints:
   purpose: Colour screening deciding when the screened profile reuses OCR or runs fresh full-frame OCR
 dependencies:
   internal:
+  - rust
   - lx_anonymizer/video_processing
   - lx_anonymizer/ocr
   - lx_anonymizer/ner

@@ -12,7 +12,7 @@ source_documents:
     disposition: normative
     note: Defines the local component boundary and links to the canonical endoreg-db contract.
 invariants:
-  - A FrameCleaner instance is mutable per-video state and is never shared by concurrent attempts.
+  - Each video uses a fresh Rust FrameCleanerRunState inside its attempt-scoped cleaner. Concurrent reuse of one cleaner is rejected.
   - Input media is immutable and output is one unpublished attempt-owned candidate.
   - Integrity, FFmpeg, FFprobe, masking, and cancellation failures raise loudly and clean only invocation-owned temporary artifacts.
 definition_of_done:
@@ -146,10 +146,31 @@ definition_of_done:
     title: Concurrent attempts remain isolated and fail closed
     acceptance:
       - Concurrent use of one FrameCleaner instance is rejected.
+      - Native run state isolates metadata and frame observations between parallel cleaners and resets counters and caches across successive videos, including after failure.
       - Every subprocess, temporary directory, named pipe, and output path has one invocation owner and bounded cancellation.
       - Failed processing removes only the invocation-owned partial candidate and cannot report apparent success.
     required: true
     verification:
       kind: command
-      command: [.devenv/state/venv/bin/python, -m, pytest, tests/test_frame_cleaner_concurrency.py, tests/test_video_anonymization_e2e.py, -q]
+      command: [.devenv/state/venv/bin/python, -m, pytest, tests/test_frame_cleaner_concurrency.py, tests/test_exhaustive_video_metadata.py, tests/test_video_anonymization_e2e.py, -q]
       timeout_seconds: 600
+    assessment:
+      status: in_progress
+      evidence:
+        - kind: test
+          reference: tests/test_exhaustive_video_metadata.py
+          note: Parallel cleaners and successive videos after success or failure retain only their own observations and metadata.
+        - kind: test
+          reference: tests/test_frame_cleaner_concurrency.py
+          note: Invalid PHI sampling fails before changing state. OCR payloads are held by reference and released by garbage collection.
+        - kind: command
+          reference: '2026-12-01 local verification: 24 isolation and exhaustive tests, 23 Rust tests, strict Clippy, and Pyright with zero errors and 11 warnings.'
+        - kind: test
+          reference: tests/test_video_fault_injection.py
+          note: Native process tests cover exclusive candidate claims, command deadlines, interruption, FIFO cleanup and partial output removal.
+        - kind: command
+          reference: '2026-12-01 endoreg-db frame provenance acceptance'
+          note: Eight selected host tests passed, including real video encodes and attempt-local hook checks.
+        - kind: benchmark
+          reference: '2026-12-01 synthetic 1280x720 single-thread CPU comparison with 4d1c52b'
+          note: Median kernel times in milliseconds were 8.39 to 2.43 for sticker checks without paper, 41.77 to 9.67 with printed paper, and 8.85 to 4.13 for frame screening. The sampled results matched across implementations.
