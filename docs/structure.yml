@@ -32,3 +32,6 @@ contracts:
 tests:
   directory: ../tests
   command: uv run pytest -q tests/test_lint_structure.py
+files:
+- path: RUST_PORT_PLAN.md
+  purpose: Inventory and phased plan for moving non-AI Python logic into the PyO3 native crate

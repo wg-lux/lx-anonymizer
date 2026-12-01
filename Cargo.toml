@@ -9,10 +9,19 @@ name = "_lx_anonymizer_native"
 crate-type = ["cdylib"]
 path = "rust/lx-anonymizer-native/src/lib.rs"
 
+[workspace]
+members = [".", "rust/crates/*"]
+resolver = "3"
+
 [dependencies]
+# Domain crates (pure Rust, unit-tested with `cargo test -p <crate>`)
+lx-geometry = { path = "rust/crates/lx-geometry" }
+lx-imaging = { path = "rust/crates/lx-imaging" }
+lx-video = { path = "rust/crates/lx-video" }
+lx-dicom-text = { path = "rust/crates/lx-dicom-text" }
 # The glue that binds Rust to Python
-pyo3 = { version = "0.21", features = ["extension-module", "abi3-py312"] }
-numpy = "0.21"
+pyo3 = { version = "0.22", features = ["extension-module", "abi3-py312"] }
+numpy = "0.22"
 # Fast parallelism for ranking large batches of frame text
 rayon = "1.10"
 # Fast regex if you use it for validation

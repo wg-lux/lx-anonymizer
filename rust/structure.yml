@@ -11,7 +11,25 @@ boundaries:
 entrypoints:
 - name: Native module
   file: lx-anonymizer-native/src/lib.rs
-  purpose: Python extension implementation
+  purpose: Python extension module registration and capability aggregation
+- name: Geometry bindings
+  file: lx-anonymizer-native/src/bind_geometry.rs
+  purpose: Box geometry and OCR text ranking bindings
+files:
+- path: crates/lx-geometry
+  purpose: Pure-Rust box geometry, ROI normalization and OCR text ranking
+- path: crates/lx-imaging
+  purpose: Pure-Rust masking, blur, cropping and frame screening on pixel buffers
+- path: crates/lx-video
+  purpose: Pure-Rust FFmpeg/FFprobe process ownership, filters and analysis budget
+- path: crates/lx-dicom-text
+  purpose: Pure-Rust DICOM de-identification and text redaction
+- path: lx-anonymizer-native/src/bind_imaging.rs
+  purpose: Imaging bindings
+- path: lx-anonymizer-native/src/bind_video.rs
+  purpose: Video process bindings
+- path: lx-anonymizer-native/src/bind_dicom_text.rs
+  purpose: DICOM and text redaction bindings
 dependencies:
   internal: []
   external:
