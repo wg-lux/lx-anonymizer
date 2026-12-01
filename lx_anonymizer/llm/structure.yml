@@ -15,9 +15,6 @@ entrypoints:
 - name: Provider factory
   file: factory.py
   purpose: Select provider implementation
-- name: Provider protocol
-  file: base.py
-  purpose: Typed provider request boundary
 - name: LLM service
   file: llm_service.py
   purpose: Metadata and vision calls

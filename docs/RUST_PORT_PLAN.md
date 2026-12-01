@@ -1,6 +1,6 @@
 # Rust port plan: inventory and phased migration
 
-Status: phase 1 planning record, 2026-12-01. No code has been changed. This
+Status: phase 1 planning record, 2026-12-01. Phase 0 (deletions) done 2026-12-01. This
 plan proposes work; it does not track completion. Code, `lx_dtypes`
 contracts and the concurrency contracts stay authoritative for behaviour.
 

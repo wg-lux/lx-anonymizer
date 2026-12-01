@@ -90,8 +90,6 @@ tests:
 files:
 - path: image_processing
   purpose: Image and PDF adapters
-- path: image_reassembly
-  purpose: PDF reconstruction
 - path: nlp
   purpose: Text ranking and fuzzy coupling
 - path: pseudonymization
@@ -109,7 +107,7 @@ files:
 - path: devices
   purpose: Device JSON profiles
 - path: names_dict
-  purpose: Name dictionaries
+  purpose: Name dictionary data files
 - path: utils
   purpose: ROI normalization
 - path: model_loading.py

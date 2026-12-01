@@ -6,7 +6,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 from lx_anonymizer.config import settings
 from lx_anonymizer.report_reader import ReportReader
-from lx_anonymizer.setup.private_settings import DEFAULT_SETTINGS
+from lx_anonymizer.report_reader.settings import DEFAULT_SETTINGS
 
 
 def _build_report_reader_without_heavy_init(

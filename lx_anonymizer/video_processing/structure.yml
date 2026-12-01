@@ -16,9 +16,6 @@ entrypoints:
 - name: VideoProcessor
   file: video_processor.py
   purpose: Video transform orchestration
-- name: Video processing service
-  file: video_processing_service.py
-  purpose: Pipeline adapter
 - name: Analysis budget
   file: analysis_budget.py
   purpose: Bounded frame coverage planning
