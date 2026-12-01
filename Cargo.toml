@@ -2,16 +2,33 @@
 name = "lx-anonymizer-native"
 description = "Native acceleration for OCR-driven anonymization"
 version = "0.1.0"
-edition = "2024"
+# pyo3 0.22 macro expansions call unsafe helpers without inner unsafe blocks,
+# which edition 2024 rejects (unsafe_op_in_unsafe_fn). Edition 2021 keeps that
+# lint allow-by-default without a crate-wide #![allow]; the pure domain crates
+# stay on 2024 with #![forbid(unsafe_code)].
+edition = "2021"
 
 [lib]
 name = "_lx_anonymizer_native"
-crate-type = ["cdylib"]
+# cdylib is the Python extension; rlib lets the stub_gen binary and tests link it.
+crate-type = ["cdylib", "rlib"]
 path = "rust/lx-anonymizer-native/src/lib.rs"
+
+# Generates lx_anonymizer/_lx_anonymizer_native.pyi. maturin builds only the
+# cdylib (bindings = "pyo3"), so this binary never enters the wheel.
+[[bin]]
+name = "stub_gen"
+path = "rust/lx-anonymizer-native/src/bin/stub_gen.rs"
 
 [workspace]
 members = [".", "rust/crates/*"]
 resolver = "3"
+
+[features]
+# Enabled only by maturin (pyproject.toml [tool.maturin] features). Extension
+# builds must not link libpython; `cargo test` and stub_gen embed Python and
+# need the default libpython linkage.
+extension-module = ["pyo3/extension-module"]
 
 [dependencies]
 # Domain crates (pure Rust, unit-tested with `cargo test -p <crate>`)
@@ -20,11 +37,27 @@ lx-imaging = { path = "rust/crates/lx-imaging" }
 lx-video = { path = "rust/crates/lx-video" }
 lx-dicom-text = { path = "rust/crates/lx-dicom-text" }
 # The glue that binds Rust to Python
-pyo3 = { version = "0.22", features = ["extension-module", "abi3-py312"] }
+pyo3 = { version = "0.22", features = ["abi3-py312"] }
 numpy = "0.22"
-# Fast parallelism for ranking large batches of frame text
-rayon = "1.10"
-# Fast regex if you use it for validation
-regex = "1.10"
-# For string similarity/ranking
-strsim = "0.11"
+# Typed .pyi generation (see rust/README.md)
+pyo3-stub-gen = { version = "0.6", default-features = false }
+
+[lints]
+workspace = true
+
+# Panic-free gate for the PyO3 crate and every rust/crates/* member (each opts
+# in with `[lints] workspace = true`). A panic reaches Python as
+# PanicException, a BaseException that the `except Exception` boundaries in
+# Celery tasks miss. clippy.toml allows these lints inside #[cfg(test)] code.
+[workspace.lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+indexing_slicing = "deny"
+unreachable = "deny"
+todo = "deny"
+unimplemented = "deny"
+
+[workspace.lints.rust]
+# pyo3 0.22's create_exception! expands a cfg on its own optional gil-refs feature.
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(feature, values("gil-refs"))'] }

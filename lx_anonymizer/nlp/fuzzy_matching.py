@@ -1,4 +1,3 @@
-import difflib
 from collections.abc import Sequence
 from os import PathLike
 from typing import Optional, cast
@@ -6,7 +5,7 @@ from typing import Optional, cast
 import cv2
 import numpy as np
 
-from lx_anonymizer._native import native as _native
+from lx_anonymizer._native import native
 from lx_anonymizer.runtime_types import Box as Box
 from lx_anonymizer.setup.custom_logger import get_logger
 
@@ -17,31 +16,14 @@ def fuzzy_match_snippet(
     snippet_text: str, candidates: Sequence[str], threshold: float = 0.7
 ) -> tuple[Optional[str], float]:
     """
-    Find the best fuzzy match for 'snippet_text' among a list of 'candidates'.
-    Returns (best_match, best_ratio).
-    Only returns a valid match if best_ratio >= threshold; otherwise (None, best_ratio).
+    Find the best Jaro-Winkler match for ``snippet_text`` among ``candidates``.
+
+    Returns ``(best_match, best_ratio)``; ``best_match`` is ``None`` when
+    ``best_ratio < threshold``. Ties keep the earliest candidate. A threshold
+    outside ``[0, 1]`` raises ``NativeValidationError`` (a ``ValueError``).
     """
-    logger.debug(f"Fuzzy matching: snippet text: {snippet_text}")
-
-    if _native is not None:
-        return cast(
-            tuple[Optional[str], float],
-            _native.fuzzy_match_best(snippet_text, candidates, threshold),
-        )
-
-    best_match: Optional[str] = None
-    best_ratio = 0.0
-
-    for candidate in candidates:
-        ratio = difflib.SequenceMatcher(None, snippet_text, candidate).ratio()
-        if ratio > best_ratio:
-            best_ratio = ratio
-            best_match = candidate
-
-    if best_ratio >= threshold:
-        return best_match, best_ratio
-    else:
-        return None, best_ratio
+    logger.debug("Fuzzy matching snippet against %d candidates", len(candidates))
+    return native.fuzzy_match_best(snippet_text, list(candidates), threshold)
 
 
 def correct_box_for_new_text(

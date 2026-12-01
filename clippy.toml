@@ -1,0 +1,6 @@
+# The workspace denies panicking constructs in production code (Cargo.toml
+# [workspace.lints.clippy]); tests may still assert with unwrap/expect/indexing.
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true
+allow-panic-in-tests = true
+allow-indexing-slicing-in-tests = true

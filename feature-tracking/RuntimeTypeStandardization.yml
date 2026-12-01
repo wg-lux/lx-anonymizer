@@ -92,3 +92,47 @@ consolidation_followup:
     focused_pytest: "62 passed in 39.51s"
     lint: "Focused Ruff import/unused-import checks passed"
     whitespace: "git diff --check passed"
+rust_port_phase1:
+  state: implemented
+  plan: docs/RUST_PORT_PLAN.md section 5 (native foundation, OCR text quality, box geometry)
+  scope:
+    - The PyO3 crate follows the endoreg-db conventions. It has typed NativeError classes, capability contracts, a generated .pyi and a panic-free clippy gate.
+    - lx-geometry is the only implementation of OCR text quality, box geometry, expand_roi, colour sampling and fuzzy matching.
+    - lx_anonymizer._native imports the extension statically; a missing build is an ImportError with no Python fallback.
+  ownership:
+    native_errors: rust/lx-anonymizer-native/src/errors.rs
+    capability_contracts: rust/lx-anonymizer-native/src/capabilities.rs
+    stub: lx_anonymizer/_lx_anonymizer_native.pyi (cargo run --bin stub_gen)
+    geometry_logic: rust/crates/lx-geometry
+    binding_guide: rust/README.md
+  removed:
+    - ocr_frame_tesserocr _py_is_gibberish, _py_gibberish_score, _py_looks_structured_overlay_text, _py_normalize_ocr_text, _py_candidate_rank and the _*_impl dispatch
+    - box_operations _NativeBoxOperations Protocol, _has_native_method, native_box_ops and every pure-Python fallback body (including cv2.kmeans dominant colour)
+    - fuzzy_match_snippet difflib fallback
+    - ocr_preprocessing.expand_roi duplicate (re-exports region_detector.expand_roi)
+    - make_box_from_name_native (20 px per character diverged from cv2.getTextSize; Python keeps cv2)
+    - "#![allow(unsafe_op_in_unsafe_fn)]: the PyO3 crate builds with edition 2021 instead"
+  behaviour_changes_vs_previous_native:
+    - normalize_ocr_text applies NFC first, as the Python reference did; decomposed "Müller" becomes "Müller".
+    - Python str semantics are reproduced. U+001C..U+001F count as whitespace, \w covers letters and numbers (L*, N*, including No such as ①), and alpha means category L.
+    - looks_structured_overlay_text uses the Python loose pattern again; standalone 4+ digit numbers such as "2024" count as structured.
+    - candidate_rank rejects non-finite confidence values.
+    - Box functions reject inverted boxes and negative tolerances, offsets, widths and margins. Arrays that are not uint8 HxWxC (C >= 3) or not C-contiguous raise NativeValidationError.
+    - get_dominant_color raises on a region that is empty after clamping instead of returning white.
+    - fuzzy_match_best validates threshold in [0, 1], keeps the first best candidate on ties, and no longer uses the global rayon pool.
+  invariants:
+    - The OCR_ALLOWED_TEXT_RE range /-Ä (U+002F..U+00C4) is intentional (user-confirmed) and pinned in Rust and Python tests.
+    - Legacy capability names ocr_text_v1, roi_box_ops_v1 and parallel_fuzzy_match_v1 stay advertised next to ocr_text_v2, roi_box_ops_v2 and fuzzy_match_v2.
+    - No unwrap, expect, panic or indexing outside #[cfg(test)] in the PyO3 crate or rust/crates/*.
+  verification_status: passed
+  verification:
+    cargo: "fmt --check, clippy --workspace --all-targets -D warnings and test --workspace (23 passed) all clean"
+    stub_drift: "cargo run --bin stub_gen leaves lx_anonymizer/_lx_anonymizer_native.pyi unchanged"
+    pyright: "0 errors, 12 warnings, all in files outside this change"
+    focused_pytest: "332 passed (plan section 5 list)"
+    full_pytest: "993 passed, 7 skipped, 10 failed; the failures are the same 10 as the 765-passed baseline (tessdata, example report and e2e video assets)"
+    wheel_audit: "maturin build --release wheel holds the abi3 .so and the .pyi but not stub_gen; scripts/audit_distribution.py passed"
+    lint_structure: "valid"
+  follow_up:
+    - "Phase 2 owner: regex_patterns.OCR_ALLOWED_TEXT_RE, REPEATED_PUNCT_RE, PUNCT_RUN_RE, MULTISPACE_2PLUS_RE and STRUCTURED_OVERLAY_LOOSE_RE now have no Python users."
+    - "Python \\b and Rust \\b use different word tables for No digits and combining marks next to codes; ASCII and German cases are pinned."

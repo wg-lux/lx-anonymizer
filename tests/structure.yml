@@ -25,6 +25,12 @@ entrypoints:
 - name: Model process lifecycle
   file: test_model_loading.py
   purpose: Model deadlines, daemon parents and descendant cleanup regressions
+- name: Native OCR text parity
+  file: test_ocr_text_native.py
+  purpose: Golden cases from the removed Python OCR text bodies, the /-Ä range pin and native fuzzy matching
+- name: Native box geometry
+  file: test_native_box_operations.py
+  purpose: Golden box geometry, expand_roi clamping and NativeValidationError invariants
 - name: Pytest fixtures
   file: conftest.py
   purpose: Common video probe mocking

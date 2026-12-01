@@ -31,7 +31,7 @@ submodules:
 - name: rust
   path: rust
   manifest: rust/structure.yml
-  summary: PyO3 native library for bounded OCR normalization, ranking and compute acceleration.
+  summary: PyO3 native library and pure-Rust domain crates for OCR text quality, box geometry and compute acceleration.
 - name: scripts
   path: scripts
   manifest: scripts/structure.yml
@@ -75,3 +75,7 @@ files:
   purpose: Third-party typing boundaries
 - path: pyproject.toml
   purpose: Dependencies, commands and build configuration
+- path: Cargo.toml
+  purpose: Native crate, workspace members and the panic-free clippy deny gate
+- path: clippy.toml
+  purpose: Allows the denied panic lints inside test code only

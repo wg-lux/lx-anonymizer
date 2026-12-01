@@ -17,6 +17,8 @@ ProjectTable = TypedDict(
 
 class MaturinTable(TypedDict):
     exclude: list[str]
+    include: list[str]
+    features: list[str]
 
 
 class ToolTable(TypedDict):
@@ -88,3 +90,12 @@ def test_report_v2_requires_candidate_shared_contract() -> None:
         if _dependency_name(value) == "lx-dtypes"
     )
     assert "0.5.3" not in dependency.specifier
+
+
+def test_maturin_ships_native_stub_and_builds_extension_module() -> None:
+    maturin = _pyproject()["tool"]["maturin"]
+    assert "lx_anonymizer/_lx_anonymizer_native.pyi" in maturin["include"]
+    # Only maturin enables extension-module, so cargo test and stub_gen can
+    # link libpython.
+    assert maturin["features"] == ["extension-module"]
+    assert Path("lx_anonymizer/_lx_anonymizer_native.pyi").is_file()

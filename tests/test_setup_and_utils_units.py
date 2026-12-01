@@ -267,7 +267,7 @@ def test_named_pipe_context_cleans_up(
     assert not parent.exists()
 
 
-def test_box_operations_core_behaviors(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_box_operations_core_behaviors() -> None:
     text_with_boxes = [
         ("A", (0, 0, 5, 5)),
         ("BB", (6, 0, 10, 5)),
@@ -299,7 +299,9 @@ def test_box_operations_core_behaviors(monkeypatch: pytest.MonkeyPatch) -> None:
 
     image = np.full((20, 20, 3), 10, dtype=np.uint8)
     assert box_ops.get_dominant_color(image) == (10, 10, 10)
-    assert box_ops.get_dominant_color(image, (100, 100, 101, 101)) == (255, 255, 255)
+    # A box outside the image selects no pixels: fail loudly instead of white.
+    with pytest.raises(ValueError):
+        box_ops.get_dominant_color(image, (100, 100, 101, 101))
 
     new_box = box_ops.find_or_create_close_box(
         phrase_box=(10, 10, 20, 20),
@@ -317,22 +319,12 @@ def test_box_operations_core_behaviors(monkeypatch: pytest.MonkeyPatch) -> None:
     )
     assert created_box == (100, 10, 110, 20)
 
+    # Real pixels instead of an injected colour function: the box is black,
+    # the strips above, below and (after the y extension) left of it differ.
     image2 = np.zeros((100, 100, 3), dtype=np.uint8)
-
-    def fake_dominant(
-        _img: np.ndarray, box: tuple[int, int, int, int] | None = None
-    ) -> tuple[int, int, int]:
-        color_map = {
-            (20, 20, 40, 40): (0, 0, 0),
-            (20, 10, 40, 20): (100, 0, 0),  # upper differs
-            (20, 40, 40, 50): (100, 0, 0),  # lower differs
-            (10, 10, 20, 50): (100, 0, 0),  # left differs after y-extension
-            (40, 10, 50, 50): (0, 0, 0),  # right same
-        }
-        assert box is not None
-        return color_map[box]
-
-    monkeypatch.setattr(box_ops, "get_dominant_color", fake_dominant)
+    image2[10:20, 20:40] = (100, 0, 0)
+    image2[40:50, 20:40] = (100, 0, 0)
+    image2[10:50, 10:20] = (100, 0, 0)
     extended = box_ops.extend_boxes_if_needed(
         image2,
         [(20, 20, 40, 40)],

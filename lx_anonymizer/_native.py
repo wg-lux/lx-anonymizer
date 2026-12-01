@@ -1,39 +1,38 @@
+"""Typed import site and capability gate for the native extension.
+
+``native`` is the compiled ``lx_anonymizer._lx_anonymizer_native`` module,
+statically typed by the generated ``_lx_anonymizer_native.pyi``. The
+extension is a required part of the package: a missing or broken build fails
+with ``ImportError`` here instead of silently falling back to Python.
+
+endoreg-db calls ``require_native_capabilities`` with the names configured in
+``LX_ANONYMIZER_REQUIRED_NATIVE_CAPABILITIES``; keep its signature stable.
+"""
+
 from collections.abc import Iterable
-from importlib import import_module
-from types import ModuleType
-from typing import cast
 
-native: ModuleType | None
+from lx_anonymizer import _lx_anonymizer_native as native
 
-try:
-    native = import_module("lx_anonymizer._lx_anonymizer_native")
-except ImportError:
-    try:
-        native = import_module("_lx_anonymizer_native")
-    except ImportError:
-        native = None
+__all__ = [
+    "available_native_capabilities",
+    "native",
+    "require_native_capabilities",
+]
 
 
 def available_native_capabilities() -> frozenset[str]:
-    if native is None:
-        return frozenset()
-    capability_function = getattr(native, "native_capabilities", None)
-    if not callable(capability_function):
-        return frozenset()
-    raw_capabilities = capability_function()
-    if not isinstance(raw_capabilities, Iterable) or isinstance(
-        raw_capabilities, (str, bytes)
-    ):
-        raise TypeError("lx-anonymizer native capabilities are malformed")
+    """Return every capability contract name the loaded extension satisfies."""
     capabilities: set[str] = set()
-    for capability in cast(Iterable[object], raw_capabilities):
-        if not isinstance(capability, str) or not capability.strip():
+    for capability in native.native_capabilities():
+        name = capability.strip()
+        if not name:
             raise RuntimeError("lx-anonymizer native capability names are malformed")
-        capabilities.add(capability.strip())
+        capabilities.add(name)
     return frozenset(capabilities)
 
 
 def require_native_capabilities(required: Iterable[str]) -> None:
+    """Raise ``RuntimeError`` naming every required capability that is missing."""
     required_capabilities = frozenset(item.strip() for item in required if item.strip())
     missing = required_capabilities - available_native_capabilities()
     if missing:

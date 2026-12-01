@@ -1,41 +1,36 @@
-#![allow(unsafe_op_in_unsafe_fn)]
-//! `_lx_anonymizer_native` PyO3 module. Each domain owns one `bind_*` module that
-//! adapts a pure-Rust crate under `rust/crates/` and declares its capabilities.
+//! `_lx_anonymizer_native` PyO3 module. Each domain owns one `bind_*` module
+//! that adapts a pure-Rust crate under `rust/crates/` and declares its
+//! capabilities. This file only registers; see `rust/README.md` for how to add
+//! a binding so it reaches the generated `.pyi`.
+//!
+//! Panicking constructs (`unwrap`, `expect`, `panic!`, indexing, ...) are
+//! denied by `[workspace.lints.clippy]` in the root `Cargo.toml`: a panic
+//! reaches Python as `PanicException`, a `BaseException` that the
+//! `except Exception` boundaries miss. Report failures through
+//! [`errors::NativeError`] instead.
 
 use pyo3::prelude::*;
 
-mod bind_dicom_text;
-#[allow(dead_code)]
+// Crate infrastructure.
+mod capabilities;
 pub(crate) mod errors;
+mod stubs;
+
+// Domains.
+mod bind_dicom_text;
 mod bind_geometry;
 mod bind_imaging;
 mod bind_video;
 
-const NATIVE_ABI_VERSION: u32 = 2;
-
-#[pyfunction]
-fn native_abi_version() -> u32 {
-    NATIVE_ABI_VERSION
-}
-
-#[pyfunction]
-fn native_capabilities() -> Vec<&'static str> {
-    [
-        bind_geometry::CAPABILITIES,
-        bind_imaging::CAPABILITIES,
-        bind_video::CAPABILITIES,
-        bind_dicom_text::CAPABILITIES,
-    ]
-    .concat()
-}
+pub use stubs::stub_info;
 
 #[pymodule]
-fn _lx_anonymizer_native(_py: Python<'_>, m: &Bound<'_, PyModule>) -> PyResult<()> {
-    m.add_function(wrap_pyfunction!(native_abi_version, m)?)?;
-    m.add_function(wrap_pyfunction!(native_capabilities, m)?)?;
-    bind_geometry::register(m)?;
-    bind_imaging::register(m)?;
-    bind_video::register(m)?;
-    bind_dicom_text::register(m)?;
+fn _lx_anonymizer_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
+    errors::register(module)?;
+    capabilities::register(module)?;
+    bind_geometry::register(module)?;
+    bind_imaging::register(module)?;
+    bind_video::register(module)?;
+    bind_dicom_text::register(module)?;
     Ok(())
 }

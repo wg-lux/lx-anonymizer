@@ -14,7 +14,6 @@ import importlib
 import logging
 import threading
 import time
-import unicodedata
 from types import ModuleType
 from typing import Any, Optional, cast
 
@@ -22,17 +21,9 @@ import cv2
 import numpy as np
 from PIL import Image
 
-from lx_anonymizer._native import native as _native
+from lx_anonymizer._native import native
 from lx_anonymizer.ocr.ocr_preprocessing import adaptive_threshold
 from lx_anonymizer.ocr.tessdata import get_tessdata_path
-from lx_anonymizer.regex_patterns import (
-    MULTISPACE_2PLUS_RE,
-    OCR_ALLOWED_TEXT_RE,
-    PUNCT_RUN_RE,
-    REPEATED_PUNCT_RE,
-    STRUCTURED_OVERLAY_LOOSE_RE,
-    STRUCTURED_OVERLAY_RE,
-)
 from lx_anonymizer.runtime_types import Box as Box
 from lx_anonymizer.runtime_types import ImageArray as ImageArray
 from lx_anonymizer.utils.roi_normalization import NormalizedRoi as OCRRoi
@@ -64,134 +55,6 @@ def _get_tesserocr_module() -> ModuleType:
 
     _tesserocr_module = importlib.import_module("tesserocr")
     return _tesserocr_module
-
-
-_EXPECTED_OCR_CHARS = set(
-    "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyzÄÖÜäöüß0123456789 .,:;/-()[]"
-)
-_OCR_VOWELS = set("aeiouäöüAEIOUÄÖÜ")
-
-
-def _py_is_gibberish(text: str) -> bool:
-    """Enhanced gibberish detection for video OCR with support for structured data."""
-    if not text or len(text) < 3:
-        return True
-
-    if STRUCTURED_OVERLAY_RE.search(text):
-        return False
-
-    alpha = sum(c.isalpha() for c in text)
-    alpha_ratio = alpha / max(len(text), 1)
-    if alpha_ratio < 0.20:
-        return True
-
-    nonstandard = sum(1 for c in text if c not in _EXPECTED_OCR_CHARS)
-    if nonstandard > 0.4 * len(text):
-        return True
-
-    words = text.split()
-    if not words:
-        return True
-
-    words_with_vowels = sum(
-        1 for word in words if any(c in _OCR_VOWELS for c in word) and len(word) > 1
-    )
-    multi_char_words = sum(1 for word in words if len(word) > 1)
-    if multi_char_words > 0 and words_with_vowels < 0.15 * multi_char_words:
-        return True
-
-    unique_chars = len(set(text.replace(" ", "")))
-    if unique_chars < len(text) * 0.1:
-        return True
-
-    return False
-
-
-def _py_gibberish_score(text: str) -> float:
-    if not text:
-        return 1.0
-
-    score = 0.0
-    length = max(len(text), 1)
-
-    alpha_ratio = sum(c.isalpha() for c in text) / length
-    if alpha_ratio < 0.2:
-        score += 0.35
-    elif alpha_ratio < 0.35:
-        score += 0.15
-
-    nonstandard_ratio = sum(1 for c in text if c not in _EXPECTED_OCR_CHARS) / length
-    score += min(nonstandard_ratio * 0.8, 0.4)
-
-    punct_like = sum(
-        1 for c in text if not c.isalnum() and not c.isspace() and c not in ".,:;/-"
-    )
-    score += min((punct_like / length) * 0.6, 0.2)
-
-    words = [w for w in text.split() if len(w) > 1]
-    if words:
-        vowel_words = sum(1 for w in words if any(c in _OCR_VOWELS for c in w))
-        ratio = vowel_words / len(words)
-        if ratio < 0.15:
-            score += 0.25
-        elif ratio < 0.3:
-            score += 0.1
-
-    return max(0.0, min(score, 1.0))
-
-
-def _py_looks_structured_overlay_text(text: str) -> bool:
-    if not text:
-        return False
-    return STRUCTURED_OVERLAY_LOOSE_RE.search(text) is not None
-
-
-def _py_normalize_ocr_text(text: str) -> str:
-    if not text:
-        return ""
-    text = unicodedata.normalize("NFC", text)
-    text = OCR_ALLOWED_TEXT_RE.sub("", text)
-    text = REPEATED_PUNCT_RE.sub(r"\1", text)
-    text = PUNCT_RUN_RE.sub(lambda m: m.group(0)[0], text)
-    text = MULTISPACE_2PLUS_RE.sub(" ", text).strip()
-    return text
-
-
-def _py_candidate_rank(text: str, conf: float) -> tuple[int, int, float, float, int]:
-    is_empty = 0 if text else 1
-    is_gib = 1 if (text and _py_is_gibberish(text)) else 0
-    gib_score = _py_gibberish_score(text)
-    return (is_empty, is_gib, gib_score, -float(conf), -len(text or ""))
-
-
-def _is_gibberish_impl(text: str) -> bool:
-    if _native is not None:
-        return _native.is_gibberish(text)
-    return _py_is_gibberish(text)
-
-
-def _gibberish_score_impl(text: str) -> float:
-    if _native is not None:
-        return _native.gibberish_score(text)
-    return _py_gibberish_score(text)
-
-
-def _looks_structured_overlay_text_impl(text: str) -> bool:
-    if _native is not None:
-        return _native.looks_structured_overlay_text(text)
-    return _py_looks_structured_overlay_text(text)
-
-
-def _normalize_ocr_text_impl(text: str) -> str:
-    if _native is not None:
-        return _native.normalize_ocr_text(text)
-    return _py_normalize_ocr_text(text)
-
-
-def _candidate_rank_impl(text: str, conf: float) -> tuple[int, int, float, float, int]:
-    if _native is not None:
-        return _native.candidate_rank(text, conf)
-    return _py_candidate_rank(text, conf)
 
 
 # ---------------- Global processor cache (per language) ----------------
@@ -300,7 +163,7 @@ class TesseOCRFrameProcessor:
 
     @staticmethod
     def _is_gibberish(text: str) -> bool:
-        return _is_gibberish_impl(text)
+        return native.is_gibberish(text)
 
     def _choose_psm_for_box(self, w: int, h: int) -> int:
         """Choose optimal PSM based on ROI dimensions and expected content"""
@@ -324,20 +187,20 @@ class TesseOCRFrameProcessor:
 
     @staticmethod
     def _gibberish_score(text: str) -> float:
-        return _gibberish_score_impl(text)
+        return native.gibberish_score(text)
 
     @staticmethod
     def _looks_structured_overlay_text(text: str) -> bool:
-        return _looks_structured_overlay_text_impl(text)
+        return native.looks_structured_overlay_text(text)
 
     def _candidate_rank(
         self, text: str, conf: float
     ) -> tuple[int, int, float, float, int]:
-        return _candidate_rank_impl(text, conf)
+        return native.candidate_rank(text, conf)
 
     @staticmethod
     def _normalize_ocr_text(text: str) -> str:
-        return _normalize_ocr_text_impl(text)
+        return native.normalize_ocr_text(text)
 
     def _choose_whitelist_for_box(self, w: int, h: int) -> str:
         """

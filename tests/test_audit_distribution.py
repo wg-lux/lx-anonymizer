@@ -16,12 +16,19 @@ def _load_audit_module() -> ModuleType:
     return module
 
 
+NATIVE_STUB = "lx_anonymizer/_lx_anonymizer_native.pyi"
+
+
 def _write_wheel(
     path: Path,
     members: dict[str, str],
     metadata: str | None = None,
+    *,
+    include_stub: bool = True,
 ) -> None:
     with zipfile.ZipFile(path, "w") as archive:
+        if include_stub:
+            archive.writestr(NATIVE_STUB, "def native_abi_version() -> int: ...\n")
         for name, content in members.items():
             archive.writestr(name, content)
         archive.writestr(
@@ -145,3 +152,15 @@ def test_distribution_audit_rejects_optional_tools_in_baseline(
     errors = audit_distribution.audit_artifact(wheel)
     assert len(errors) == 1
     assert f"forbidden base dependency {requirement!r}" in errors[0]
+
+
+def test_distribution_audit_requires_native_type_stub(tmp_path: Path) -> None:
+    audit_distribution = _load_audit_module()
+    wheel = tmp_path / "lx_anonymizer-0.0.0-py3-none-any.whl"
+    _write_wheel(
+        wheel,
+        {"lx_anonymizer/frame_cleaner/cleaner.py": "class FrameCleaner: pass\n"},
+        include_stub=False,
+    )
+    errors = audit_distribution.audit_artifact(wheel)
+    assert errors == [f"{wheel}: wheel is missing the native type stub {NATIVE_STUB}"]
