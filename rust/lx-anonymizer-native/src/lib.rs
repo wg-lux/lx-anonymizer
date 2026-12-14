@@ -23,6 +23,7 @@ mod bind_frame_state;
 mod bind_geometry;
 mod bind_imaging;
 mod bind_report;
+mod bind_sensitive_meta;
 mod bind_video;
 
 #[cfg(feature = "stub-gen")]
@@ -38,5 +39,6 @@ fn _lx_anonymizer_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     bind_video::register(module)?;
     bind_dicom_text::register(module)?;
     bind_report::register(module)?;
+    bind_sensitive_meta::register(module)?;
     Ok(())
 }

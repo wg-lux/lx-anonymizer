@@ -42,32 +42,53 @@ class FrameMetadataExtractor:
             return self.meta.to_dict()
 
         (
-            first_name, last_name, dob, casenumber, examination_date, examination_time,
-            examiner_first_name, examiner_last_name, gender,
+            first_name,
+            last_name,
+            dob,
+            casenumber,
+            examination_date,
+            examination_time,
+            examiner_first_name,
+            examiner_last_name,
+            gender,
         ) = native.extract_frame_metadata(text)
 
         # Validate both dates and the rest of the observation before accumulating.
-        self.meta.safe_update({
-            "first_name": first_name,
-            "last_name": last_name,
-            "dob": date(*dob) if dob is not None else None,
-            "casenumber": casenumber,
-            "examination_date": date(*examination_date) if examination_date is not None else None,
-            "examination_time": examination_time,
-            "examiner_first_name": examiner_first_name,
-            "examiner_last_name": examiner_last_name,
-            "gender": gender,
-        })
+        self.meta.safe_update(
+            {
+                "first_name": first_name,
+                "last_name": last_name,
+                "dob": date(*dob) if dob is not None else None,
+                "casenumber": casenumber,
+                "examination_date": date(*examination_date)
+                if examination_date is not None
+                else None,
+                "examination_time": examination_time,
+                "examiner_first_name": examiner_first_name,
+                "examiner_last_name": examiner_last_name,
+                "gender": gender,
+            }
+        )
         return self.meta.to_dict()
 
     @staticmethod
     def _flags(metadata: Mapping[str, object]) -> tuple[bool, bool]:
         values = (
-            metadata.get(key) for key in
-            ("first_name", "last_name", "dob", "casenumber", "examination_date", "gender")
+            metadata.get(key)
+            for key in (
+                "first_name",
+                "last_name",
+                "dob",
+                "casenumber",
+                "examination_date",
+                "gender",
+            )
         )
         return native.frame_metadata_flags(
-            [(value is not None, value if isinstance(value, str) else None) for value in values],
+            [
+                (value is not None, value if isinstance(value, str) else None)
+                for value in values
+            ],
             not metadata,
         )
 

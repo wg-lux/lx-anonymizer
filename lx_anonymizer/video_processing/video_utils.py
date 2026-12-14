@@ -12,10 +12,6 @@ from pathlib import Path
 
 from lx_dtypes.models.contracts.video_format import VideoFormatInfo
 
-from lx_anonymizer._lx_anonymizer_native import (
-    NativeProcessError,
-    NativeValidationError,
-)
 from lx_anonymizer._native import native
 from lx_anonymizer.video_processing.media_process import run_media_command
 
@@ -55,7 +51,7 @@ def detect_video_format(
         codec, pixel_format, width, height, has_audio, container, can_copy = (
             native.video_parse_format(stdout)
         )
-    except (NativeProcessError, NativeValidationError) as error:
+    except (native.NativeProcessError, native.NativeValidationError) as error:
         logger.warning("Metadata probe failed for %s: %s", video_path, error)
         return UNKNOWN_VIDEO_FORMAT.model_dump()
     return VideoFormatInfo(
@@ -88,7 +84,7 @@ def detect_video_frame_rate(
             native.video_ffprobe_argv("frame_rate", video_path), timeout_seconds
         )
         rate = native.video_parse_frame_rate_document(stdout)
-    except (NativeProcessError, NativeValidationError) as error:
+    except (native.NativeProcessError, native.NativeValidationError) as error:
         logger.warning("Frame-rate probe failed for %s: %s", video_path, error)
         return fallback
     return fallback if rate is None else rate
@@ -120,7 +116,7 @@ def timestamp_preserving_output_args(video_path: Path) -> list[str]:
     """
     try:
         time_base = detect_video_time_base(video_path)
-    except (NativeProcessError, ValueError) as exc:
+    except (native.NativeProcessError, ValueError) as exc:
         logger.warning(
             "Time base unavailable for %s; MP4 timescale not pinned: %s",
             video_path,
@@ -134,9 +130,7 @@ def timestamp_preserving_output_args(video_path: Path) -> list[str]:
             time_base,
             video_path,
         )
-    return native.video_timestamp_args(
-        True, time_base.numerator, time_base.denominator
-    )
+    return native.video_timestamp_args(True, time_base.numerator, time_base.denominator)
 
 
 def parse_frame_rate(value: object) -> float | None:

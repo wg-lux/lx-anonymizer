@@ -20,10 +20,6 @@ import numpy as np
 from lx_dtypes.models.contracts.video_processing import VideoEncoderConfig
 from lx_dtypes.models.meta.VideoMeta import FrameRemovalPlan, VideoRoiBox
 
-from lx_anonymizer._lx_anonymizer_native import (
-    NativeProcessError,
-    VideoAttemptResources,
-)
 from lx_anonymizer._native import native
 from lx_anonymizer.config import settings
 from lx_anonymizer.runtime_types import VideoExecutionHooks
@@ -132,7 +128,7 @@ class FrameCleanerVideoMixin:
                     attempt, output, primary, plan.ffmpeg_timeout, self.execution_hooks
                 )
                 return True
-            except (NativeProcessError, CalledProcessError) as error:
+            except (native.NativeProcessError, CalledProcessError) as error:
                 remaining = plan.ffmpeg_timeout - (time.monotonic() - started)
                 if remaining <= 0:
                     raise
@@ -157,7 +153,7 @@ class FrameCleanerVideoMixin:
 
     @staticmethod
     def _filter_argument(
-        attempt: VideoAttemptResources, video_filter: str
+        attempt: native.VideoAttemptResources, video_filter: str
     ) -> tuple[str, str]:
         if native.video_needs_filter_script(video_filter):
             return "script", attempt.write_filter_script(video_filter)

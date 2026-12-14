@@ -289,12 +289,18 @@ def rapidocr_params_api(monkeypatch: pytest.MonkeyPatch) -> None:
         PPOCRV4 = "PP-OCRv4"
 
     monkeypatch.setattr(ocr_mod, "rapidocr_available", True)
-    monkeypatch.setattr(ocr_mod, "EngineType", SimpleNamespace(ONNXRUNTIME=ConfigValue.ONNXRUNTIME))
+    monkeypatch.setattr(
+        ocr_mod, "EngineType", SimpleNamespace(ONNXRUNTIME=ConfigValue.ONNXRUNTIME)
+    )
     monkeypatch.setattr(ocr_mod, "LangDet", SimpleNamespace(EN=ConfigValue.EN))
     monkeypatch.setattr(ocr_mod, "LangCls", SimpleNamespace(CH=ConfigValue.CH))
     monkeypatch.setattr(ocr_mod, "LangRec", SimpleNamespace(LATIN=ConfigValue.LATIN))
-    monkeypatch.setattr(ocr_mod, "ModelType", SimpleNamespace(MOBILE=ConfigValue.MOBILE))
-    monkeypatch.setattr(ocr_mod, "OCRVersion", SimpleNamespace(PPOCRV4=ConfigValue.PPOCRV4))
+    monkeypatch.setattr(
+        ocr_mod, "ModelType", SimpleNamespace(MOBILE=ConfigValue.MOBILE)
+    )
+    monkeypatch.setattr(
+        ocr_mod, "OCRVersion", SimpleNamespace(PPOCRV4=ConfigValue.PPOCRV4)
+    )
 
 
 @pytest.mark.usefixtures("rapidocr_params_api")

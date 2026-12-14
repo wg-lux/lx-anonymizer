@@ -361,7 +361,9 @@ def donut_full_image_ocr(image_input: ImageInput, token: str | None = None) -> s
             VisionEncoderDecoderModel,
         )
     except ImportError:
-        logger.error("Donut OCR requires the lx-anonymizer[cpu] or lx-anonymizer[gpu] extra")
+        logger.error(
+            "Donut OCR requires the lx-anonymizer[cpu] or lx-anonymizer[gpu] extra"
+        )
         return ""
 
     donut_processor_factory = cast(DonutProcessorFactory, DonutProcessor)

@@ -3,7 +3,7 @@ tier: package
 path: rust
 parent: ../structure.yml
 summary: PyO3 native library and pure-Rust domain crates for OCR text quality, box geometry and compute
-  acceleration. Cargo configuration lives at repository root.
+  acceleration. The root Cargo.toml and pyproject.toml define the single Maturin build.
 responsibilities:
 - Python extension implementation
 - Typed native error taxonomy, capability contracts and generated .pyi stubs
@@ -47,6 +47,8 @@ files:
   purpose: FFmpeg planning and process ownership bindings
 - path: lx-anonymizer-native/src/bind_frame_state.rs
   purpose: Typed FrameCleaner run state
+- path: lx-anonymizer-native/src/bind_sensitive_meta.rs
+  purpose: Fill-only merging of validated sensitive metadata
 - path: lx-anonymizer-native/src/bind_report.rs
   purpose: Typed ReportReader run state
 - path: lx-anonymizer-native/src/bind_dicom_text.rs
@@ -55,6 +57,7 @@ dependencies:
   internal: []
   external:
   - PyO3
+  - nix
   - numpy
   - pyo3-stub-gen
   - regex

@@ -49,7 +49,8 @@ def test_phi_region_detector_training_exports_onnx_with_settings(
 ) -> None:
     dataset_yaml = tmp_path / "dataset.yaml"
     dataset_yaml.write_text(
-        "path: .\ntrain: images/train\nval: images/val\n", encoding="utf-8"
+        "path: .\ntrain: images/train\nval: images/val\nnames: {0: phi}\n",
+        encoding="utf-8",
     )
 
     class FakeYOLO:
@@ -101,7 +102,47 @@ def test_phi_region_detector_training_exports_onnx_with_settings(
     assert result.meta_path.exists()
     assert result.training_result_path.exists()
 
+    published = result.training_result_path.read_bytes()
+    with pytest.raises(FileExistsError):
+        train_phi_region_detector(
+            PhiRegionDetectorTrainingConfig(
+                dataset_yaml=dataset_yaml,
+                output_dir=tmp_path / "runs",
+                run_name="phi-test",
+            )
+        )
+    assert result.training_result_path.read_bytes() == published
     runtime_config = result.detector_config()
     assert runtime_config.model_path == model_path
     assert runtime_config.expected_sha256 == result.model_sha256
     assert runtime_config.required is True
+
+
+@pytest.mark.parametrize(
+    "names", ["[cold_snare]", "{0: phi, 1: colon_polyp}", "null", "[phi"]
+)
+def test_clinical_or_invalid_targets_rejected_before_training(
+    tmp_path: Path, names: str
+) -> None:
+    dataset = tmp_path / "input.yml"
+    dataset.write_text(f"names: {names}\n", encoding="utf-8")
+    config = PhiRegionDetectorTrainingConfig(
+        dataset_yaml=dataset, output_dir=tmp_path / "weights"
+    )
+    with pytest.raises(PhiRegionDetectorTrainingError, match="PHI"):
+        train_phi_region_detector(config)
+    assert not config.output_dir.exists()
+
+
+def test_failed_replace_leaves_no_partial_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from lx_anonymizer._atomic import atomic_write_text
+
+    def fail_replace(source: str, destination: Path) -> None:
+        raise OSError("disk unavailable")
+
+    monkeypatch.setattr("lx_anonymizer._atomic.os.replace", fail_replace)
+    with pytest.raises(OSError, match="disk unavailable"):
+        atomic_write_text(tmp_path / "result.json", "{}")
+    assert not list(tmp_path.iterdir())

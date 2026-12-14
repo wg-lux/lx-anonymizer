@@ -20,6 +20,7 @@ from PIL import Image
 from pydicom.dataset import Dataset, FileMetaDataset  # type: ignore[import-untyped]
 from pydicom.uid import UID, ExplicitVRLittleEndian  # type: ignore[import-untyped]
 
+from lx_anonymizer._atomic import atomic_write_text
 from lx_anonymizer._native import native
 from lx_anonymizer.region_processing.box_operations import Box, fill_boxes
 from lx_anonymizer.runtime_types import (
@@ -40,7 +41,9 @@ class DicomAnonymizationError(RuntimeError):
     """Raised when an output DICOM cannot satisfy anonymization invariants."""
 
 
-def _dicom_call[T, **P](operation: Callable[P, T], *args: P.args, **kwargs: P.kwargs) -> T:
+def _dicom_call[T, **P](
+    operation: Callable[P, T], *args: P.args, **kwargs: P.kwargs
+) -> T:
     try:
         return operation(*args, **kwargs)
     except (
@@ -323,7 +326,7 @@ def write_export_artifacts(
     artifact_root.mkdir(parents=True, exist_ok=True)
     patient_path, uid_path = registry.write_csvs(artifact_root)
     summary_path = artifact_root / "dicom_export_summary.json"
-    _atomic_write_text(
+    atomic_write_text(
         summary_path,
         json.dumps(asdict(summary), indent=2, ensure_ascii=True) + "\n",
     )
@@ -357,7 +360,7 @@ def write_validator_config(
         "log_level": "info",
         "report_series": "False",
     }
-    _atomic_write_text(path, json.dumps(payload, indent=2) + "\n")
+    atomic_write_text(path, json.dumps(payload, indent=2) + "\n")
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -510,7 +513,9 @@ def _sanitize_dataset(
     forbidden_text: str,
 ) -> None:
     for element in list(dataset):
-        rule = native.dicom_element_rule(int(element.tag), element.keyword or "", element.VR)
+        rule = native.dicom_element_rule(
+            int(element.tag), element.keyword or "", element.VR
+        )
         match rule:
             case "delete":
                 del dataset[element.tag]
@@ -729,21 +734,6 @@ def _atomic_save_dataset(dataset: Dataset, destination: Path) -> None:
     )
 
 
-def _atomic_write_text(path: Path, payload: str) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fd, temp_name = tempfile.mkstemp(
-        prefix=f".{path.name}.", suffix=".tmp", dir=path.parent
-    )
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8", newline="") as stream:
-            stream.write(payload)
-            stream.flush()
-            os.fsync(stream.fileno())
-        os.replace(temp_name, path)
-    finally:
-        Path(temp_name).unlink(missing_ok=True)
-
-
 def _read_mapping_csv(path: Path | None) -> dict[str, str]:
     if path is None:
         return {}
@@ -755,7 +745,7 @@ def _read_mapping_csv(path: Path | None) -> dict[str, str]:
 
 
 def _write_mapping_csv(path: Path, mappings: Mapping[str, str]) -> None:
-    _atomic_write_text(path, native.render_mapping_csv(dict(mappings)))
+    atomic_write_text(path, native.render_mapping_csv(dict(mappings)))
 
 
 if __name__ == "__main__":

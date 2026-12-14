@@ -118,7 +118,9 @@ def anonymize_text(
         )
         or text[:256]
     )  # fallback to text prefix if meta is sparse
-    seed = int.from_bytes(sha256(seed_material.encode("utf-8")).digest(), "big") % (2**31)
+    seed = int.from_bytes(sha256(seed_material.encode("utf-8")).digest(), "big") % (
+        2**31
+    )
     fake = Faker(locale=locale)
     fake.seed_instance(seed)
     rng = random.Random(seed)
@@ -156,11 +158,16 @@ def anonymize_text(
         text = native.replace_name(text, ef, pseudo_ef)
 
     if first_names or last_names:
-        text = replace_employee_names(text, first_names, last_names, locale=locale, fake=fake)
+        text = replace_employee_names(
+            text, first_names, last_names, locale=locale, fake=fake
+        )
     text = replace_large_numbers(text, rng=rng)
 
     if anonymize_dates:
-        for value, low, high in ((meta.dob, -1200, -365), (meta.examination_date, -30, 30)):
+        for value, low, high in (
+            (meta.dob, -1200, -365),
+            (meta.examination_date, -30, 30),
+        ):
             if value and ISO_DATE_RE.match(value):
                 shifted = native.shift_date_iso(value, low, high, seed_material)
                 if shifted is not None:
@@ -168,7 +175,9 @@ def anonymize_text(
                     replacement = date(*shifted)
                     local = original.strftime(text_date_format)
                     if local:
-                        text = text.replace(local, replacement.strftime(text_date_format))
+                        text = text.replace(
+                            local, replacement.strftime(text_date_format)
+                        )
                     text = text.replace(value, replacement.isoformat())
 
     return text

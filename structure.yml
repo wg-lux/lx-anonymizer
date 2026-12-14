@@ -16,6 +16,12 @@ entrypoints:
 - name: Contributor guidance
   file: AGENTS.md
   purpose: Required operating rules
+- name: Release workflow
+  file: .github/workflows/publish.yml
+  purpose: Publishes the complete verified release distribution set to PyPI.
+- name: Distribution builds
+  file: .github/workflows/build-distributions.yml
+  purpose: Build Linux and macOS wheels, verify installed wheels and rebuild from the source archive.
 dependencies:
   internal: []
   external:
@@ -74,7 +80,7 @@ files:
 - path: typings
   purpose: Third-party typing boundaries, including optional OCR and model backends
 - path: pyproject.toml
-  purpose: Dependencies, commands and build configuration
+  purpose: Dependencies, commands and Maturin configuration for the required PyO3 extension
 - path: Cargo.toml
   purpose: Native crate, workspace members and the panic-free clippy deny gate
 - path: clippy.toml

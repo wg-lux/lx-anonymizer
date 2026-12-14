@@ -36,7 +36,7 @@ def _write_wheel(
             metadata or "Metadata-Version: 2.4\nName: lx-anonymizer\nVersion: 0.0.0\n",
         )
         archive.writestr(
-            "lx_anonymizer/_lx_anonymizer_native.cpython-312-x86_64-linux-gnu.so",
+            "lx_anonymizer/_lx_anonymizer_native.abi3.so",
             "",
         )
 
@@ -98,9 +98,7 @@ class FrameCleanerVideoMixin:
     assert audit_distribution.audit_artifact(wheel) == []
 
 
-@pytest.mark.parametrize(
-    "requirement", ["tesserocr>=2.9.1", "pytesseract>=0.3.13"]
-)
+@pytest.mark.parametrize("requirement", ["tesserocr>=2.9.1", "pytesseract>=0.3.13"])
 def test_distribution_audit_allows_baseline_capabilities(
     tmp_path: Path, requirement: str
 ) -> None:
@@ -167,3 +165,23 @@ def test_distribution_audit_requires_native_type_stub(tmp_path: Path) -> None:
     )
     errors = audit_distribution.audit_artifact(wheel)
     assert errors == [f"{wheel}: wheel is missing the native type stub {NATIVE_STUB}"]
+
+
+@pytest.mark.parametrize(
+    "member",
+    [
+        "Cargo.toml",
+        "Cargo.lock",
+        "rust/lx-anonymizer-native/src/lib.rs",
+        "lx_anonymizer/_lx_anonymizer_native.so",
+        "other/lx_anonymizer/_lx_anonymizer_native.abi3.so",
+    ],
+)
+def test_wheel_rejects_rust_inputs_and_extra_binaries(
+    tmp_path: Path, member: str
+) -> None:
+    wheel = tmp_path / "bad.whl"
+    _write_wheel(wheel, {"lx_anonymizer/frame_cleaner/cleaner.py": "", member: ""})
+    errors = _load_audit_module().audit_artifact(wheel)
+    assert len(errors) == 1
+    assert member in errors[0]

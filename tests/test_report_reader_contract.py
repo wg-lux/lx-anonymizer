@@ -173,7 +173,9 @@ def test_parallel_readers_isolate_report_state(tmp_path: Path) -> None:
         validate = reader._validate_report_pdf_artifact  # pyright: ignore[reportPrivateUsage]
         label = request.source_path.stem
 
-        def run_in_parallel(process_request: ReportProcessRequest) -> ReportProcessResult:
+        def run_in_parallel(
+            process_request: ReportProcessRequest,
+        ) -> ReportProcessResult:
             reader.sensitive_meta.safe_update({"first_name": label})
             all_in_extraction.wait()
             # Serialize the fixture's PDF library calls while native state overlaps.
@@ -185,8 +187,12 @@ def test_parallel_readers_isolate_report_state(tmp_path: Path) -> None:
                 return validate(path)
 
         with (
-            patch.object(reader, "_process_request_with_state", side_effect=run_in_parallel),
-            patch.object(reader, "_validate_report_pdf_artifact", side_effect=validate_pdf),
+            patch.object(
+                reader, "_process_request_with_state", side_effect=run_in_parallel
+            ),
+            patch.object(
+                reader, "_validate_report_pdf_artifact", side_effect=validate_pdf
+            ),
         ):
             result = reader.process_report(request)
         assert result.artifact_path.parent == request.output_directory
@@ -200,7 +206,10 @@ def test_parallel_readers_isolate_report_state(tmp_path: Path) -> None:
 def test_native_report_state_retains_existing_validated_models() -> None:
     metadata = SensitiveMeta(first_name="Synthetic")
     evidence = ReportExtractionEvidence(
-        outcome="fallback", backend="spacy_regex", finding_count=1, provider_attempted=False
+        outcome="fallback",
+        backend="spacy_regex",
+        finding_count=1,
+        provider_attempted=False,
     )
     state = native.create_report_reader_run_state(metadata)
     assert state.sensitive_meta is metadata

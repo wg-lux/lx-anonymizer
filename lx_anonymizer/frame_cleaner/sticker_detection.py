@@ -71,6 +71,8 @@ def white_mask(frame: np.ndarray) -> np.ndarray:
 
 def score_sticker(frame: np.ndarray, roi: NormalizedRoi) -> StickerScore:
     """Score the largest white region inside the clipped endoscope ROI."""
-    return StickerScore(*native.score_sticker_native(
-        frame, (roi["x"], roi["y"], roi["width"], roi["height"])
-    ))
+    return StickerScore(
+        *native.score_sticker_native(
+            frame, (roi["x"], roi["y"], roi["width"], roi["height"])
+        )
+    )

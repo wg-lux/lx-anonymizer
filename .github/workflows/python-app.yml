@@ -35,117 +35,15 @@ jobs:
       - name: Validate context manifests
         run: uv run python scripts/lint_structure.py
 
-      - name: Test context validator
-        run: uv run pytest tests/test_lint_structure.py -q
+      - name: Test context and distribution checks
+        run: uv run pytest -q tests/test_lint_structure.py tests/test_distribution_metadata.py tests/test_audit_distribution.py
 
       - name: Run lightweight tests
         env:
           PYTHONPATH: "${{ github.workspace }}/lx_anonymizer"
         run: uv run pytest tests/test_imports.py -q --maxfail=1 --disable-warnings
 
-  build-wheels:
-    name: Build wheels (${{ matrix.name }})
-    runs-on: ${{ matrix.os }}
-    strategy:
-          fail-fast: false
-          matrix:
-            include:
-              - name: linux-x86_64
-                os: ubuntu-latest
-                target: x86_64
-              - name: macos-x86_64
-                os: macos-15-intel
-                target: x86_64
-              - name: macos-arm64
-                os: macos-latest
-                target: aarch64
-
-    steps:
-      - name: Check out the repository
-        uses: actions/checkout@v4
-
-      - name: Install uv
-        uses: astral-sh/setup-uv@v5
-        with:
-          enable-cache: true
-
-      - name: Build wheels with maturin
-        uses: PyO3/maturin-action@v1
-        with:
-          target: ${{ matrix.target }}
-          manylinux: auto
-          command: build
-          args: --release --out dist --interpreter 3.12
-
-      - name: Audit wheel contents
-        run: python scripts/audit_distribution.py dist/*.whl
-
-      - name: Smoke test built wheel
-        shell: bash
-        run: |
-          # Use uv to create a clean environment and install the local wheel
-          # --no-cache ensures we aren't testing an old version
-          uv venv smoke_env
-          source smoke_env/bin/activate
-          uv pip install dist/*.whl --no-cache
-          # Run outside the checkout package so this checks the installed wheel.
-          mkdir -p test_dir
-          cd test_dir
-          python - <<'PY'
-          import importlib
-          import sys
-          # 1. Try to import the native module directly (from pyproject.toml name)
-          try:
-              native_mod = importlib.import_module("lx_anonymizer._lx_anonymizer_native")
-              print("✅ Successfully imported _lx_anonymizer_native")
-          except ImportError as e:
-              print(f"❌ Failed to import native module: {e}")
-              sys.exit(1)
-
-          # 2. Try to import high-level package
-          try:
-              import lx_anonymizer
-              print(f"✅ Package version: {lx_anonymizer.__version__}")
-          except Exception as e:
-              print(f"❌ Package initialization failed: {e}")
-              sys.exit(1)
-          from lx_anonymizer.ner.spacy_extractor import SpacyModelManager
-          model = SpacyModelManager.get_model()
-          assert model.lang == "de" and model.has_pipe("ner")
-          assert any(entity.label_ == "PER" for entity in model("Angela Merkel lebt in Berlin.").ents)
-          PY
-
-      - name: Upload wheel artifacts
-        uses: actions/upload-artifact@v4
-        with:
-          name: wheels-${{ matrix.name }}
-          path: dist/*.whl
-          if-no-files-found: error
-
-  build-sdist:
-    name: Build sdist
-    runs-on: ubuntu-latest
-
-    steps:
-      - name: Check out the repository
-        uses: actions/checkout@v4
-
-      - name: Install uv
-        uses: astral-sh/setup-uv@v5
-        with:
-          enable-cache: true
-
-      - name: Install Python 3.12
-        run: uv python install 3.12
-
-      - name: Build sdist
-        run: |
-          uv build --sdist
-          uvx twine check dist/*
-          uv run python scripts/audit_distribution.py dist/*.tar.gz
-      - name: Upload sdist artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: sdist
-          path: dist/*.tar.gz
-          if-no-files-found: error
+  build-distributions:
+    permissions:
+      contents: read
+    uses: ./.github/workflows/build-distributions.yml

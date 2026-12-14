@@ -1,6 +1,7 @@
 import math
 from collections.abc import Mapping
-from datetime import date
+from datetime import date, time
+from pathlib import Path
 from typing import cast
 
 import pytest
@@ -148,6 +149,49 @@ def test_safe_update_preserves_typed_state_and_identity() -> None:
     assert meta.uuid == original_uuid
     assert isinstance(meta.sensitive_meta_state, SensitiveMetaState)
     assert meta.state.sensitive_meta == str(original_uuid)
+
+
+def test_native_merge_preserves_typed_fields_and_fills_only_blanks(
+    tmp_path: Path,
+) -> None:
+    source = tmp_path / "source.yml"
+    meta = SensitiveMeta(first_name="Änne", source_file=source, tags=["existing"])
+    original_timestamp = meta.created_at
+    fields_before = meta.model_fields_set.copy()
+
+    meta.safe_update(
+        {
+            "first_name": "Other",
+            "last_name": "Groß",
+            "source_file": tmp_path / "other.yml",
+            "tags": ["incoming"],
+            "pseudo_examiners": ["one", "two"],
+            "examination_time": "12:34:56",
+            "created_at": "2024-01-01T00:00:00Z",
+        }
+    )
+
+    assert meta.first_name == "Änne"
+    assert meta.last_name == "Groß"
+    assert meta.source_file == source
+    assert meta.tags == ["existing"]
+    assert meta.pseudo_examiners == ["one", "two"]
+    assert meta.examination_time == time(12, 34, 56)
+    assert meta.created_at == original_timestamp
+    assert meta.model_fields_set - fields_before == {
+        "last_name",
+        "pseudo_examiners",
+        "examination_time",
+    }
+
+
+@pytest.mark.parametrize("placeholder", ["\x1cUNDEFINED\x1f", "\u2003UNKNOWN\u2003"])
+def test_native_merge_recognizes_blanks_in_existing_model(placeholder: str) -> None:
+    meta = SensitiveMeta.model_construct(first_name=placeholder)
+
+    meta.safe_update(first_name="Alice")
+
+    assert meta.first_name == "Alice"
 
 
 def test_legacy_birth_date_is_swapped_with_examination_date() -> None:

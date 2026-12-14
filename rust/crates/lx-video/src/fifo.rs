@@ -3,7 +3,7 @@
 use std::os::unix::fs::FileTypeExt;
 use std::path::{Path, PathBuf};
 
-use rustix::fs::{CWD, Mode, mkfifoat};
+use nix::{sys::stat::Mode, unistd::mkfifo};
 
 use crate::error::{VideoError, VideoResult};
 
@@ -27,7 +27,7 @@ pub fn validated_stem(stem: &str) -> VideoResult<&str> {
 /// Creates a mode-0600 FIFO at `dir/name` and verifies what was created.
 pub fn create_fifo(dir: &Path, name: &str) -> VideoResult<PathBuf> {
     let path = dir.join(name);
-    mkfifoat(CWD, &path, Mode::RUSR | Mode::WUSR).map_err(|errno| VideoError::Io {
+    mkfifo(&path, Mode::S_IRUSR | Mode::S_IWUSR).map_err(|errno| VideoError::Io {
         operation: "mkfifo",
         path: path.clone(),
         source: errno.into(),

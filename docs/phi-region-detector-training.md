@@ -48,8 +48,14 @@ conformance, or the official MIDI-B end-to-end anonymization contract.
 
 ## YOLO contract
 
-Use one class named `phi` unless there is a concrete operational need for
-separate PHI types. A minimal dataset file is:
+The training command requires one declared class, `0: phi`. For datasets with
+multiple privacy categories, review and remap the boxes to this class before
+training. Clinical finding labels, segment intervals and report suggestions
+cannot serve as privacy boxes. Keep these datasets separate. Confirm the
+source review and split independently, since the class name alone cannot
+establish provenance.
+
+A minimal dataset file follows.
 
 ```yaml
 path: /absolute/path/to/phi-yolo

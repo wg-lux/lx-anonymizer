@@ -17,10 +17,6 @@ from collections.abc import Callable, Generator, Sequence
 from contextlib import contextmanager
 from pathlib import Path
 
-from lx_anonymizer._lx_anonymizer_native import (
-    NativeProcessError,
-    VideoAttemptResources,
-)
 from lx_anonymizer._native import native
 from lx_anonymizer.runtime_types import VideoExecutionHooks
 
@@ -50,7 +46,7 @@ def run_media_command(
 @contextmanager
 def video_attempt(
     output_video: Path, purpose: str
-) -> Generator[VideoAttemptResources, None, None]:
+) -> Generator[native.VideoAttemptResources, None, None]:
     """One resource owner for one candidate, closed on every exit path.
 
     The private directory lives beside ``output_video`` (the caller's attempt
@@ -68,14 +64,14 @@ def video_attempt(
     except BaseException as primary:
         try:
             resources.close()
-        except NativeProcessError as cleanup:
+        except native.NativeProcessError as cleanup:
             primary.add_note(f"video attempt cleanup also failed: {cleanup}")
         raise
     resources.close()
 
 
 def encode_candidate(
-    attempt: VideoAttemptResources,
+    attempt: native.VideoAttemptResources,
     output: int,
     argv: Sequence[str],
     timeout_seconds: float,

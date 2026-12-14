@@ -724,7 +724,10 @@ class TestFrameCleanerRefactored:
                 )
 
     def test_ffmpeg_streaming_command_construction(
-        self, frame_cleaner: FrameCleaner, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+        self,
+        frame_cleaner: FrameCleaner,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
     ) -> None:
         commands: list[list[str]] = []
 
@@ -734,15 +737,21 @@ class TestFrameCleanerRefactored:
 
         patch_owned_encoder(monkeypatch, capture)
         with (
-            patch("lx_anonymizer.video_processing.video_utils.detect_video_frame_rate", return_value=30.0),
+            patch(
+                "lx_anonymizer.video_processing.video_utils.detect_video_frame_rate",
+                return_value=30.0,
+            ),
             patch(
                 "lx_anonymizer.video_processing.video_utils.detect_video_time_base",
                 return_value=Fraction(1, 90_000),
             ),
         ):
             assert frame_cleaner.remove_frames_from_video_streaming(
-                tmp_path / "in.mp4", [10, 11, 12], tmp_path / "out.mp4",
-                total_frames=1000, use_named_pipe=True,
+                tmp_path / "in.mp4",
+                [10, 11, 12],
+                tmp_path / "out.mp4",
+                total_frames=1000,
+                use_named_pipe=True,
             )
             assert len(commands) == 1
             ffmpeg_args = commands[0]

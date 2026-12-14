@@ -16,7 +16,7 @@
 let
   py = python312Packages;
   pname = "lx-anonymizer";
-  version = "1.1.3";
+  version = "1.1.4";
   tesseractWithLangs = tesseract.override {
     enableLanguages = [
       "deu"

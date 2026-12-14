@@ -245,7 +245,9 @@ class ReportReaderExtractionMixin:
         meta = dict(report_meta)
         marker = self.flags.endoscope_info_line
         for line in lines:
-            _, examiner, examination, endoscope = native.classify_report_line(line, marker)
+            _, examiner, examination, endoscope = native.classify_report_line(
+                line, marker
+            )
             if examiner:
                 meta = self._merge_line_examiner_meta(line, meta)
             if examination:

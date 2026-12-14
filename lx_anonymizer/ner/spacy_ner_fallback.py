@@ -19,5 +19,9 @@ def extract_patient_info_from_text(text: str) -> PatientFallbackInfo | None:
         return None
     first_name, last_name, dob, gender, casenumber = result
     return PatientFallbackInfo(
-        first_name=first_name, last_name=last_name, dob=dob, gender=gender, casenumber=casenumber
+        first_name=first_name,
+        last_name=last_name,
+        dob=dob,
+        gender=gender,
+        casenumber=casenumber,
     )

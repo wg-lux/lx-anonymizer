@@ -1,6 +1,7 @@
 import logging
 from collections.abc import Mapping
 from datetime import date
+from functools import cache
 from typing import cast
 
 from lx_dtypes.models.meta.SensitiveMeta import SensitiveMeta as DTypeSensitiveMeta
@@ -10,6 +11,8 @@ from lx_dtypes.models.meta.SensitiveMeta import (
     SensitiveMetaStateDataDict,
 )
 from pydantic import BaseModel, ConfigDict, ValidationError, model_validator
+
+from lx_anonymizer._native import native
 
 logger = logging.getLogger(__name__)
 
@@ -73,6 +76,13 @@ class SensitiveMeta(DTypeSensitiveMeta):
         """Narrow normalized date input without accepting datetimes."""
         return cls._parse_date_like(value)
 
+    @classmethod
+    @cache
+    def _merge_policy(cls) -> native.SensitiveMetaMerge:
+        return native.create_sensitive_meta_merge(
+            list(cls.model_fields), sorted(cls._NULL_STRINGS)
+        )
+
     def safe_update(
         self,
         data: object = None,
@@ -102,21 +112,15 @@ class SensitiveMeta(DTypeSensitiveMeta):
                 f"Invalid sensitive metadata update ({codes})"
             ) from None
 
-        excluded_fields = {"created_at", "sensitive_meta_state", "uuid"}
-        fill_updates = {
-            field: getattr(validated_updates, field)
-            for field in model_type.model_fields
-            if field not in excluded_fields
-            and self._is_nonblank(getattr(validated_updates, field))
-            and not self._is_nonblank(getattr(self, field))
-        }
-        if not fill_updates:
+        candidate = self._merge_policy().merge(vars(self), vars(validated_updates))
+        if candidate is None:
             return
+        merged_payload, filled_fields = candidate
 
         try:
             # Date-role repair belongs to one observation, never to a merge of
             # observations: swapping here could overwrite an established DOB.
-            merged = DTypeSensitiveMeta.model_validate(self.model_dump() | fill_updates)
+            merged = DTypeSensitiveMeta.model_validate(merged_payload)
         except ValidationError as exc:
             codes = _validation_codes(exc)
             logger.error("sensitive_metadata_validation_failed codes=%s", codes)
@@ -128,7 +132,7 @@ class SensitiveMeta(DTypeSensitiveMeta):
         # SensitiveMetaState into an untyped dictionary here.
         for field in model_type.model_fields:
             object.__setattr__(self, field, getattr(merged, field))
-        self.__pydantic_fields_set__.update(fill_updates)
+        self.__pydantic_fields_set__.update(filled_fields)
 
 
 def sensitive_meta_to_dict(meta: SensitiveMeta) -> dict[str, object]:

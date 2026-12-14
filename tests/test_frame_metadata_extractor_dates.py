@@ -119,7 +119,17 @@ def test_invalid_observation_does_not_partially_update_metadata(
     before = extractor.meta.model_dump()
 
     def invalid_observation(_: str) -> object:
-        return ("PRIVATE_TEST_NAME", None, None, None, None, "invalid_PRIVATE_TIME", None, None, None)
+        return (
+            "PRIVATE_TEST_NAME",
+            None,
+            None,
+            None,
+            None,
+            "invalid_PRIVATE_TIME",
+            None,
+            None,
+            None,
+        )
 
     monkeypatch.setattr(native, "extract_frame_metadata", invalid_observation)
     with pytest.raises(SensitiveMetaResolutionError) as error:
@@ -159,7 +169,9 @@ def test_gender_tokens_use_shared_schema(text: str, gender: str) -> None:
     )
 
 
-def test_native_pattern_error_is_not_suppressed(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_native_pattern_error_is_not_suppressed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     def bad_pattern(_: str) -> None:
         raise native.NativeInvariantError("invalid native pattern")
 

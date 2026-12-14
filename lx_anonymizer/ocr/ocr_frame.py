@@ -710,7 +710,11 @@ class FrameOCR:
         values = np.ascontiguousarray(box, dtype=np.float64).reshape(-1)
         raw_score = self._float_or_none(score)
         parsed = native.ocr_detection_entry_native(
-            values, cleaned_text, 0.0 if raw_score is None else raw_score, x_offset, y_offset
+            values,
+            cleaned_text,
+            0.0 if raw_score is None else raw_score,
+            x_offset,
+            y_offset,
         )
         if parsed is None:
             return None
@@ -788,9 +792,14 @@ class FrameOCR:
 
         frame_height, frame_width = frame.shape[:2]
         rect = native.ocr_crop_rect_native(
-            (int(cast(int, roi["x"])), int(cast(int, roi["y"])),
-             int(cast(int, roi["width"])), int(cast(int, roi["height"]))),
-            frame_height, frame_width,
+            (
+                int(cast(int, roi["x"])),
+                int(cast(int, roi["y"])),
+                int(cast(int, roi["width"])),
+                int(cast(int, roi["height"])),
+            ),
+            frame_height,
+            frame_width,
         )
         if rect is None:
             return frame, 0, 0

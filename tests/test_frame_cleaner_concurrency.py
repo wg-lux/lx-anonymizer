@@ -47,7 +47,9 @@ def test_native_run_state_reuses_and_releases_python_ocr_payloads() -> None:
         state = native.create_frame_cleaner_run_state(SensitiveMeta(), 3)
         frame = np.zeros((2, 2), dtype=np.uint8)
         result: tuple[str, float, dict[str, object]] = (
-            "", 0.0, {"metadata_owner": state}
+            "",
+            0.0,
+            {"metadata_owner": state},
         )
         state.record_ocr(frame, result)
         assert state.previous_ocr_frame is frame

@@ -17,7 +17,8 @@ use pyo3::prelude::*;
 use pyo3_stub_gen::derive::gen_stub_pyfunction;
 
 use crate::{
-    bind_dicom_text, bind_frame_state, bind_geometry, bind_imaging, bind_report, bind_video,
+    bind_dicom_text, bind_frame_state, bind_geometry, bind_imaging, bind_report,
+    bind_sensitive_meta, bind_video,
 };
 
 /// Bumped when the module's Python-visible calling conventions change
@@ -45,6 +46,7 @@ pub const ALL_CAPABILITIES: &[&[NativeCapability]] = &[
     bind_video::CAPABILITIES,
     bind_dicom_text::CAPABILITIES,
     bind_report::CAPABILITIES,
+    bind_sensitive_meta::CAPABILITIES,
 ];
 
 fn all_capabilities() -> impl Iterator<Item = &'static NativeCapability> {

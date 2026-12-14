@@ -22,6 +22,9 @@ entrypoints:
 - name: PipelineManager
   file: pipeline_manager.py
   purpose: Processing strand orchestration
+- name: Atomic text output
+  file: _atomic.py
+  purpose: Stage complete local text files for DICOM and detector training
 - name: DICOM export
   file: dicom_anonymization.py
   purpose: DICOM anonymization interface

@@ -3,12 +3,16 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Protocol, TypedDict, cast
-from collections.abc import Sequence
+from uuid import uuid4
 
+import yaml
+
+from lx_anonymizer._atomic import atomic_write_text
 from lx_anonymizer.text_detection.phi_region_detector import PhiRegionDetectorConfig
 
 
@@ -172,6 +176,22 @@ def train_phi_region_detector(
     class-score rows. Install the training extra to train and export models.
     """
 
+    # Clinical segment classes are never PHI boxes. Check the actual training
+    # input before importing a trainer or creating any output.
+    try:
+        dataset: object = yaml.safe_load(
+            config.dataset_yaml.read_text(encoding="utf-8")
+        )
+    except yaml.YAMLError as exc:
+        raise PhiRegionDetectorTrainingError("Invalid PHI dataset YAML") from exc
+    names: object = (
+        cast(dict[str, object], dataset).get("names")
+        if isinstance(dataset, dict)
+        else None
+    )
+    if names not in (["phi"], {0: "phi"}, {"0": "phi"}):
+        raise PhiRegionDetectorTrainingError("Expected the single PHI class 0: phi")
+
     try:
         from ultralytics import YOLO  # type: ignore[import-not-found]
     except ImportError as exc:
@@ -182,7 +202,10 @@ def train_phi_region_detector(
     yolo_factory = cast(_YoloFactory, YOLO)
 
     run_name = config.run_name or _default_run_name()
-    config.output_dir.mkdir(parents=True, exist_ok=True)
+    if Path(run_name).name != run_name or run_name == "..":
+        raise PhiRegionDetectorTrainingError("Expected a single run directory name")
+    reserved = config.output_dir / run_name
+    reserved.mkdir(parents=True, exist_ok=False)
 
     model = yolo_factory(config.base_model)
     train_kwargs: dict[str, Any] = {
@@ -203,6 +226,8 @@ def train_phi_region_detector(
 
     training_result = model.train(**train_kwargs)
     run_dir = _resolve_run_dir(training_result, model, config.output_dir, run_name)
+    if run_dir.resolve() != reserved.resolve():
+        raise PhiRegionDetectorTrainingError("Unexpected trainer output directory")
     checkpoint_path = _find_checkpoint(run_dir)
     model_path = checkpoint_path
     onnx_path: Path | None = None
@@ -273,12 +298,12 @@ def train_phi_region_detector(
         training_result={"status": "success", "artifacts": artifacts},
     )
 
-    meta_path.write_text(
-        json.dumps(result.to_dict(), indent=2, ensure_ascii=True), encoding="utf-8"
+    atomic_write_text(
+        meta_path, json.dumps(result.to_dict(), indent=2, allow_nan=False)
     )
-    training_result_path.write_text(
-        json.dumps(result.training_result, indent=2, ensure_ascii=True),
-        encoding="utf-8",
+    atomic_write_text(
+        training_result_path,
+        json.dumps(result.training_result, indent=2, allow_nan=False),
     )
     return result
 
@@ -348,8 +373,8 @@ def _coerce_local_path(path: str | Path) -> Path:
 
 
 def _default_run_name() -> str:
-    timestamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
-    return f"phi-region-detector-{timestamp}"
+    timestamp = datetime.now(UTC).strftime("%Y%m%d-%H%M%S")
+    return f"phi-region-detector-{timestamp}-{uuid4().hex}"
 
 
 def _resolve_run_dir(

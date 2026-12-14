@@ -249,7 +249,9 @@ def non_max_suppression_with_indices(
     use_float32 = boxes.dtype.kind in "iu" or boxes.dtype == np.float32
     coords = [(float(a), float(b), float(c), float(d)) for a, b, c, d in boxes]
     scores = [float(score) for score in probs] if probs is not None else []
-    picked = native.east_nms_native(coords, scores, probs is not None, use_float32, overlap_thresh)
+    picked = native.east_nms_native(
+        coords, scores, probs is not None, use_float32, overlap_thresh
+    )
     indices = np.asarray(picked, dtype=np.int32)
     return boxes[indices].astype(np.int32), indices
 
@@ -271,18 +273,26 @@ def merge_close_detections(
     horizontal_threshold: int = 10,
     line_threshold: int = 5,
 ) -> list[Detection]:
-    return [Detection(*item) for item in native.east_merge_native(
-        [_detection_tuple(det) for det in detections], horizontal_threshold, line_threshold
-    )]
+    return [
+        Detection(*item)
+        for item in native.east_merge_native(
+            [_detection_tuple(det) for det in detections],
+            horizontal_threshold,
+            line_threshold,
+        )
+    ]
 
 
 def sort_detections(
     detections: list[Detection],
     vertical_threshold: int = 10,
 ) -> list[Detection]:
-    return [Detection(*item) for item in native.east_sort_native(
-        [_detection_tuple(det) for det in detections], vertical_threshold
-    )]
+    return [
+        Detection(*item)
+        for item in native.east_sort_native(
+            [_detection_tuple(det) for det in detections], vertical_threshold
+        )
+    ]
 
 
 def east_text_detection(

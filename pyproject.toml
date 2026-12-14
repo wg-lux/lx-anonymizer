@@ -6,7 +6,7 @@ build-backend = "maturin"
 name = "lx-anonymizer"
 readme = "README.md"
 requires-python = ">=3.12"
-version = "1.1.3"
+version = "1.1.5"
 
 authors = [
   {name = "Max Hild", email = "maxhild10@gmail.com"},
@@ -18,6 +18,7 @@ classifiers = [
   "License :: OSI Approved :: MIT License",
   "Natural Language :: German",
   "Operating System :: POSIX :: Linux",
+  "Operating System :: MacOS :: MacOS X",
   "Programming Language :: Python",
   "Programming Language :: Python :: 3",
   "Programming Language :: Python :: 3 :: Only",
@@ -43,7 +44,7 @@ dependencies = [
   "pyspellchecker>=0.8.2",
   "rapidfuzz>=3.13.0",
   "requests>=2.32.3",
-  "spacy==3.8.3",
+  "spacy>=3.8.14,<3.9",
   "lx-dtypes>=0.6.0",
   "tesserocr>=2.9.1",
   "pandas>=2.3.3",
@@ -85,9 +86,9 @@ dev = [
   "pytest-cov>=5.0.0",
   "ruff>=0.11.0",
   "types-requests>=2.32.4.20260107",
+  "ziglang>=0.15.2",
 ]
 
-wheel = ["ziglang>=0.15.2"]
 
 # CPU feature set for RapidOCR and PyTorch OCR models.
 cpu = [
@@ -156,7 +157,7 @@ bindings = "pyo3"
 # extension-module stops the cdylib from linking libpython; cargo test and the
 # stub_gen binary build without it (see rust/README.md).
 features = ["extension-module"]
-# Migrated Hatch rules here so Maturin respects them
+# Maturin collects Cargo workspace sources automatically for the sdist.
 include = [
   "lx_anonymizer/_lx_anonymizer_native.pyi",
   "lx_anonymizer/resources/spacy/**/*",

@@ -21,11 +21,6 @@ from lx_dtypes.models.contracts.video_processing import (
 )
 from lx_dtypes.models.interface.video_masks import load_video_mask
 
-from lx_anonymizer._lx_anonymizer_native import (
-    NativeIntegrityError,
-    NativeMaskRegion,
-    NativeProcessError,
-)
 from lx_anonymizer._native import native
 from lx_anonymizer.runtime_types import VideoExecutionHooks
 from lx_anonymizer.video_processing import video_utils
@@ -63,7 +58,7 @@ def _probed_dimensions(video: Path) -> tuple[int, int]:
     )
 
 
-def _region_core(region: NativeMaskRegion) -> VideoMaskRegionCore:
+def _region_core(region: native.NativeMaskRegion) -> VideoMaskRegionCore:
     return VideoMaskRegionCore(
         x=region.x,
         y=region.y,
@@ -112,7 +107,9 @@ class MaskApplication:
         partial candidate. ``use_named_pipe`` is accepted for compatibility.
         """
         if use_named_pipe:
-            logger.debug("Named pipe masking requested; using one owned encoder process")
+            logger.debug(
+                "Named pipe masking requested; using one owned encoder process"
+            )
 
         frame_rate = self._validated_source_frame_rate(source_frame_rate)
         mask_mode = self._coerce_mask_mode(mode)
@@ -197,7 +194,7 @@ class MaskApplication:
         self,
         input_video: Path,
         mask_config: Mapping[str, object] | None,
-    ) -> NativeMaskRegion | None:
+    ) -> native.NativeMaskRegion | None:
         default = self.default_mask_config
         region, rejection = native.video_resolve_mask_region(
             (
@@ -240,15 +237,15 @@ class MaskApplication:
     @staticmethod
     def _verify_output_dimensions(
         output_video: Path,
-        region: NativeMaskRegion,
+        region: native.NativeMaskRegion,
         mode: MaskMode,
     ) -> None:
         expected = native.video_expected_output_dimensions(region, mode.value)
         actual = _probed_dimensions(output_video)
         if actual[0] <= 0 or actual[1] <= 0:
-            raise NativeIntegrityError("Could not probe masked video dimensions")
+            raise native.NativeIntegrityError("Could not probe masked video dimensions")
         if actual != expected:
-            raise NativeIntegrityError(
+            raise native.NativeIntegrityError(
                 f"Masked video dimensions {actual[0]}x{actual[1]} do not match "
                 f"expected {expected[0]}x{expected[1]}"
             )
@@ -291,7 +288,7 @@ class MaskApplication:
                     output_video=temp_output,
                     mode=MaskMode.PRESERVE_DIMENSIONS,
                 )
-            except (NativeProcessError, NativeIntegrityError) as error:
+            except (native.NativeProcessError, native.NativeIntegrityError) as error:
                 return DimensionBackfillResult(
                     status="repair_failed",
                     source_dimensions=source_dimensions,

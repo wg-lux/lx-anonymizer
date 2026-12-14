@@ -110,6 +110,17 @@ class ReportReaderRunState:
     sensitive_meta: typing.Optional[lx_anonymizer.sensitive_meta_interface.SensitiveMeta]
     extraction_evidence: typing.Optional[lx_dtypes.models.contracts.report_anonymization.ReportExtractionEvidence]
 
+class SensitiveMetaMerge:
+    r"""
+    Immutable merge policy for validated sensitive metadata observations.
+    """
+    def merge(self, current:dict[str, object], observation:dict[str, object]) -> typing.Optional[tuple[dict[str, object], list[str]]]:
+        r"""
+        Return a candidate and the fields filled by this observation, if any.
+        """
+        ...
+
+
 class VideoAttemptResources:
     r"""
     The single owner of every FFmpeg process, FIFO, filter script, temporary
@@ -250,6 +261,12 @@ def create_frame_cleaner_run_state(sensitive_meta:lx_anonymizer.sensitive_meta_i
 def create_report_reader_run_state(sensitive_meta:lx_anonymizer.sensitive_meta_interface.SensitiveMeta) -> ReportReaderRunState:
     r"""
     Create a fresh report state with no extraction evidence.
+    """
+    ...
+
+def create_sensitive_meta_merge(fields:typing.Sequence[str],null_strings:typing.Sequence[str]) -> SensitiveMetaMerge:
+    r"""
+    Build a reusable merge policy from the shared schema and its blank markers.
     """
     ...
 

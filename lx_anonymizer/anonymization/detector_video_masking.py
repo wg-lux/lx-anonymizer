@@ -121,7 +121,11 @@ class DetectorVideoMasker:
                 image = Image.fromarray(cv2.cvtColor(frame, cv2.COLOR_BGR2RGB))
                 regions = self._detector(image)
                 valid_regions = native.fill_detector_regions_native(
-                    frame, [(int(x1), int(y1), int(x2), int(y2)) for x1, y1, x2, y2 in regions]
+                    frame,
+                    [
+                        (int(x1), int(y1), int(x2), int(y2))
+                        for x1, y1, x2, y2 in regions
+                    ],
                 )
                 if valid_regions:
                     frames_with_redactions += 1

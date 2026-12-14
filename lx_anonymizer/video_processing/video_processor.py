@@ -13,7 +13,6 @@ from pathlib import Path
 
 from lx_dtypes.models.contracts.video_processing import VideoMaskConfig
 
-from lx_anonymizer._lx_anonymizer_native import NativeProcessError
 from lx_anonymizer._native import native
 from lx_anonymizer.video_processing import video_utils
 from lx_anonymizer.video_processing.ffmpeg_filters import build_frame_drop_filters
@@ -86,7 +85,7 @@ class VideoProcessor:
         )
         try:
             return self._encode(argv, output_video, "pixel-convert")
-        except NativeProcessError:
+        except native.NativeProcessError:
             if self.encoder.preferred_encoder["type"] != "nvenc":
                 raise
             logger.warning("NVENC conversion failed; named CPU fallback conversion")

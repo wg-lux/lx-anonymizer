@@ -28,7 +28,9 @@ from lx_anonymizer.report_reader import ReportReader
 from lx_anonymizer.text_detection.phi_region_detector import PhiRegionDetector
 
 
-def test_clear_gpu_memory_leaves_torch_unloaded(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_clear_gpu_memory_leaves_torch_unloaded(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     monkeypatch.delitem(sys.modules, "torch", raising=False)
     clear_gpu_memory()
     assert "torch" not in sys.modules
@@ -40,7 +42,11 @@ def test_clear_gpu_memory_uses_loaded_torch(
 ) -> None:
     torch = ModuleType("torch")
     empty_cache = Mock()
-    setattr(torch, "cuda", SimpleNamespace(is_available=lambda: cuda_available, empty_cache=empty_cache))
+    setattr(
+        torch,
+        "cuda",
+        SimpleNamespace(is_available=lambda: cuda_available, empty_cache=empty_cache),
+    )
     monkeypatch.setitem(sys.modules, "torch", torch)
 
     clear_gpu_memory()

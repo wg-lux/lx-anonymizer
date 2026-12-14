@@ -6,7 +6,6 @@ from the native video crate as argv fragments.
 
 import logging
 
-from lx_anonymizer._lx_anonymizer_native import NativeProcessError
 from lx_anonymizer._native import native
 from lx_anonymizer.video_processing.media_process import run_media_command
 
@@ -37,7 +36,7 @@ class VideoEncoder:
             run_media_command(
                 native.video_nvenc_probe_argv(), NVENC_PROBE_TIMEOUT_SECONDS
             )
-        except NativeProcessError as error:
+        except native.NativeProcessError as error:
             logger.debug("NVENC detection failed: %s", error)
             return False
         logger.debug("NVENC h264 encoding test successful")

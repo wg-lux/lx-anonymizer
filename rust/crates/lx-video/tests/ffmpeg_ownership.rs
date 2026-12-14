@@ -14,6 +14,7 @@ use lx_video::commands::{
 use lx_video::encoder::{EncoderKind, QualityMode, build_encoder_args};
 use lx_video::error::{ErrorKind, VideoError};
 use lx_video::ffprobe::{StandaloneRunner, probe_frame_rate, probe_time_base, probe_video_format};
+use lx_video::fifo::create_fifo;
 use lx_video::filters::build_frame_drop_filters;
 use lx_video::probe::timestamp_preserving_output_args;
 use lx_video::process::{
@@ -368,13 +369,7 @@ fn sigterm_is_enough_for_cooperative_child() {
 #[test]
 fn externally_killed_ffmpeg_is_reported_as_signal() {
     let dir = tempfile::tempdir().unwrap();
-    let fifo = dir.path().join("in.mkv");
-    rustix::fs::mkfifoat(
-        rustix::fs::CWD,
-        &fifo,
-        rustix::fs::Mode::RUSR | rustix::fs::Mode::WUSR,
-    )
-    .unwrap();
+    let fifo = create_fifo(dir.path(), "in.mkv").unwrap();
     // FFmpeg blocks opening the FIFO for reading; kill it from outside.
     let spec = CommandSpec::discard_stdout(argv(&[
         "ffmpeg",

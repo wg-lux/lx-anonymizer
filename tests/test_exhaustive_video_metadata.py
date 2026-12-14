@@ -358,14 +358,22 @@ def test_parallel_video_invocations_keep_native_state_isolated(tmp_path: Path) -
             return first_name, 0.9, {}
 
         with (
-            patch.object(cleaner.frame_ocr, "extract_text_with_rapidocr", side_effect=recognize),
-            patch.object(cleaner, "_unified_metadata_extract", return_value={"first_name": first_name}),
+            patch.object(
+                cleaner.frame_ocr, "extract_text_with_rapidocr", side_effect=recognize
+            ),
+            patch.object(
+                cleaner,
+                "_unified_metadata_extract",
+                return_value={"first_name": first_name},
+            ),
             patch.object(cleaner, "_detect_phi_regions_for_frame", return_value=[]),
         ):
             _, metadata = cleaner.clean_video(
                 source, None, None, Fraction(25), technique="extract_only"
             )
-        return metadata["first_name"], [item.ocr_text for item in cleaner.frame_observations]
+        return metadata["first_name"], [
+            item.ocr_text for item in cleaner.frame_observations
+        ]
 
     with ThreadPoolExecutor(max_workers=2) as pool:
         first = pool.submit(analyze, first_source, "Anna")
@@ -393,8 +401,12 @@ def test_video_invocations_replace_native_state(
         return ("First video" if frame[2, 2, 0] else "", 0.9, {})
 
     with (
-        patch.object(cleaner.frame_ocr, "extract_text_with_rapidocr", side_effect=recognize),
-        patch.object(cleaner, "_unified_metadata_extract", return_value={"first_name": "Anna"}),
+        patch.object(
+            cleaner.frame_ocr, "extract_text_with_rapidocr", side_effect=recognize
+        ),
+        patch.object(
+            cleaner, "_unified_metadata_extract", return_value={"first_name": "Anna"}
+        ),
         patch.object(cleaner, "_detect_phi_regions_for_frame", return_value=[]),
     ):
         if fail_first_run:

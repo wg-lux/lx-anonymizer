@@ -483,7 +483,9 @@ class FrameCleaner(FrameCleanerVideoMixin):
             except FileExistsError as error:
                 # The native owner refused a competing reservation.
                 candidate_path = None
-                raise VideoOutputCollisionError("Video candidate is already reserved") from error
+                raise VideoOutputCollisionError(
+                    "Video candidate is already reserved"
+                ) from error
             except BaseException:
                 if technique != "extract_only":
                     candidate_path.unlink(missing_ok=True)
@@ -657,7 +659,11 @@ class FrameCleaner(FrameCleanerVideoMixin):
             self._state.set_phi_sampling(
                 sample_limit,
                 max(
-                    5, min(math.ceil(total_frames / sample_limit), int(source_frame_rate * 2))
+                    5,
+                    min(
+                        math.ceil(total_frames / sample_limit),
+                        int(source_frame_rate * 2),
+                    ),
                 ),
             )
         staging_seconds = time.perf_counter() - staging_started_at
@@ -1609,8 +1615,9 @@ class FrameCleaner(FrameCleanerVideoMixin):
             if self._analyzes_every_frame():
                 self._state.phi_frames_processed += 1
         frame_metadata = self._metadata_for_ocr_text(ocr_text, frame_metadata)
-        is_sensitive = self._state.model_failure_requires_mask or self._frame_is_sensitive(
-            frame_metadata, phi_regions
+        is_sensitive = (
+            self._state.model_failure_requires_mask
+            or self._frame_is_sensitive(frame_metadata, phi_regions)
         )
 
         if collect_for_batch:
@@ -1670,7 +1677,9 @@ class FrameCleaner(FrameCleanerVideoMixin):
         return f"{ocr_text}\n{sticker_text}", max(ocr_conf, sticker_conf)
 
     def _screening_active(self) -> bool:
-        return self.sampling_profile.ocr_screening and self._state.screen_roi is not None
+        return (
+            self.sampling_profile.ocr_screening and self._state.screen_roi is not None
+        )
 
     def _exhaustive_frame_ocr(
         self, frame: np.ndarray, *, sticker_detected: bool = False

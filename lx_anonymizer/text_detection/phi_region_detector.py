@@ -152,11 +152,13 @@ class CustomPhiRegionDetector:
         transform: _InputTransform,
     ) -> tuple[list[tuple[int, int, int, int]], list[float]]:
         return native.phi_rows_to_boxes_native(
-            np.ascontiguousarray(rows, dtype=np.float32), transform.to_native(),
-            self.config.confidence_threshold, self.config.score_format, self.config.box_format,
+            np.ascontiguousarray(rows, dtype=np.float32),
+            transform.to_native(),
+            self.config.confidence_threshold,
+            self.config.score_format,
+            self.config.box_format,
             sorted(self.config.allowed_class_ids),
         )
-
 
 
 _cached_config: PhiRegionDetectorConfig | None = None
@@ -287,11 +289,15 @@ class _InputTransform:
     offset_x: int
     offset_y: int
 
-
     def to_native(self) -> tuple[int, int, int, float, float, int, int]:
         return (
-            self.image_width, self.image_height, self.input_size,
-            self.scale_x, self.scale_y, self.offset_x, self.offset_y,
+            self.image_width,
+            self.image_height,
+            self.input_size,
+            self.scale_x,
+            self.scale_y,
+            self.offset_x,
+            self.offset_y,
         )
 
 
@@ -305,7 +311,9 @@ def _prepare_model_input(
     if image_width <= 0 or image_height <= 0:
         raise CustomPhiRegionDetectorError("PHI detector input image must not be empty")
 
-    fields, size = native.phi_input_transform(image_width, image_height, input_size, resize_mode)
+    fields, size = native.phi_input_transform(
+        image_width, image_height, input_size, resize_mode
+    )
     transform = _InputTransform(*fields)
     resized = Image.fromarray(rgb).resize(size, Image.Resampling.BILINEAR)
     if resize_mode == "stretch":
