@@ -278,7 +278,8 @@ impl VideoAttemptResources {
     ///
     /// The parent must be an existing directory; the name must keep a media
     /// suffix; a pre-existing file is refused unless the caller proved
-    /// ownership. On failure the pending output is removed.
+    /// ownership, in which case it is removed and re-reserved empty so stale
+    /// bytes can never be committed. On failure the pending output is removed.
     pub fn claim_output(
         &mut self,
         path: &Path,
@@ -324,20 +325,33 @@ impl VideoAttemptResources {
                 .mode(0o600)
                 .open(path)
         };
-        if let Err(source) = reserve() {
+        let reserve_error = |source: std::io::Error| {
             if source.kind() == std::io::ErrorKind::AlreadyExists {
-                if existing == ExistingOutputPolicy::Refuse
-                    || !std::fs::symlink_metadata(path).is_ok_and(|metadata| metadata.is_file())
-                {
-                    return Err(VideoError::OutputCollision);
-                }
+                VideoError::OutputCollision
             } else {
-                return Err(VideoError::Io {
+                VideoError::Io {
                     operation: "reserve output",
                     path: path.to_path_buf(),
                     source,
-                });
+                }
             }
+        };
+        if let Err(source) = reserve() {
+            if source.kind() != std::io::ErrorKind::AlreadyExists
+                || existing == ExistingOutputPolicy::Refuse
+                || !std::fs::symlink_metadata(path).is_ok_and(|metadata| metadata.is_file())
+            {
+                return Err(reserve_error(source));
+            }
+            // Replace the attempt-owned file instead of reusing it: a child that
+            // exits successfully without writing must leave an empty candidate,
+            // which commit_output rejects, never the previous run's bytes.
+            std::fs::remove_file(path).map_err(|source| VideoError::Io {
+                operation: "remove replaced output",
+                path: path.to_path_buf(),
+                source,
+            })?;
+            reserve().map_err(reserve_error)?;
         }
         self.outputs.push(OwnedOutput {
             path: path.to_path_buf(),
@@ -759,6 +773,25 @@ mod tests {
                 .claim_output(dir.path(), ExistingOutputPolicy::ReplaceAttemptOwned)
                 .is_err()
         );
+    }
+
+    #[test]
+    fn replaced_output_never_commits_stale_bytes() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut resources = attempt(dir.path());
+        let candidate = dir.path().join("candidate.mp4");
+        std::fs::write(&candidate, b"previous attempt").unwrap();
+        let handle = resources
+            .claim_output(&candidate, ExistingOutputPolicy::ReplaceAttemptOwned)
+            .unwrap();
+        assert_eq!(std::fs::metadata(&candidate).unwrap().len(), 0);
+        // The command "succeeded" but wrote nothing: the stale bytes are gone,
+        // so the commit is an integrity failure and the candidate is removed.
+        assert!(matches!(
+            resources.commit_output(handle),
+            Err(VideoError::Integrity(_))
+        ));
+        assert!(!candidate.exists());
     }
 
     #[test]
