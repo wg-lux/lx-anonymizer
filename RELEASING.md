@@ -32,9 +32,10 @@ the source archive share the root Maturin project.
    with a blank version to verify the candidate without publishing. Check
    that all four platform wheels pass the installed extension and model
    checks and that Linux can rebuild a wheel from the source archive.
-4. Dispatch Release with the target version `X.Y.Z`. It updates the Python
-   and Nix versions, pushes the commit and tag, and publishes the verified
-   artifacts. For an already versioned commit, pushing the matching `vX.Y.Z`
-   tag also triggers publication.
+4. Include the version change in the release pull request to `main`, as
+   described in the [branching strategy](BRANCHING.md). After merging, push
+   the matching `vX.Y.Z` tag on `main` to publish the verified artifacts.
+   Do not dispatch Release with a version: that commits directly to the
+   selected branch.
 5. Create the GitHub release from that tag and the changelog entry. Use
    the artifacts from the publishing run for any attachments.
