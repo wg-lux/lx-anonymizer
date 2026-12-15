@@ -509,6 +509,25 @@ impl OwnedChild {
         }
     }
 
+    /// After the leader exited: drains until every owned pipe is closed or
+    /// `limit` elapses. A zombie leader still answers `kill(-pgid, 0)`, so an
+    /// open pipe is the observable sign that a group member is still running;
+    /// a member that closed its inherited pipes is not waited for.
+    fn await_pipes_closed(&mut self, limit: Duration) -> Result<bool, ProcessError> {
+        let start = Instant::now();
+        loop {
+            self.drain()?;
+            if self.stdout.is_none() && self.stderr.is_none() {
+                return Ok(true);
+            }
+            let elapsed = start.elapsed();
+            if elapsed >= limit {
+                return Ok(false);
+            }
+            self.pause(self.policy.poll_interval.min(limit - elapsed));
+        }
+    }
+
     /// After the leader exited: kill stragglers in its group while the
     /// zombie leader still pins the group id, drain pipes (bounded), reap.
     fn reap_exited(&mut self) -> Result<ExitOutcome, ProcessError> {
@@ -560,7 +579,13 @@ impl OwnedChild {
             report.reaped = true;
             return Ok(report);
         }
-        if !self.leader_exited()? {
+        if self.leader_exited()? {
+            // Group members can outlive the leader; they are still owed SIGTERM
+            // and the grace period before reap_exited's SIGKILL.
+            self.signal_group(Signal::TERM)?;
+            report.sigterm_sent = true;
+            report.escalated_to_sigkill = !self.await_pipes_closed(self.policy.grace_period)?;
+        } else {
             self.signal_group(Signal::TERM)?;
             report.sigterm_sent = true;
             if !self.await_exit(self.policy.grace_period)? {

@@ -367,6 +367,30 @@ fn sigterm_is_enough_for_cooperative_child() {
 }
 
 #[test]
+fn straggler_of_exited_leader_gets_sigterm_and_grace() {
+    let dir = tempfile::tempdir().unwrap();
+    let straggler_pid = dir.path().join("straggler.pid");
+    let marker = dir.path().join("graceful");
+    // The leader exits at once; its background subshell keeps the group (and
+    // the stderr pipe) alive and exits cleanly on SIGTERM only.
+    let script = format!(
+        "(trap 'echo ok > \"{}\"; exit 0' TERM; while :; do sleep 0.05; done) & \
+         echo $! > '{}'; exit 0",
+        marker.display(),
+        straggler_pid.display()
+    );
+    let mut child = OwnedChild::spawn(&sh(&script), fast_policy()).unwrap();
+    let straggler = read_pid(&straggler_pid);
+    assert!(wait_until_gone(child.pid()), "leader exits (zombie)");
+    let report = child.terminate().unwrap();
+    assert!(report.sigterm_sent);
+    assert!(!report.escalated_to_sigkill);
+    assert!(report.reaped);
+    assert!(marker.exists(), "straggler handled SIGTERM before any SIGKILL");
+    assert!(wait_until_gone(straggler));
+}
+
+#[test]
 fn externally_killed_ffmpeg_is_reported_as_signal() {
     let dir = tempfile::tempdir().unwrap();
     let fifo = create_fifo(dir.path(), "in.mkv").unwrap();
