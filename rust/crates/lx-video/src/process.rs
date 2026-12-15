@@ -201,37 +201,46 @@ pub enum ProcessError {
         /// Bounded standard error tail.
         stderr_tail: Vec<u8>,
     },
-    /// The deadline passed; the group was terminated and the leader reaped.
-    #[error("{program} exceeded its {deadline:?} deadline and was terminated")]
+    /// The deadline passed; the group was terminated and the leader reaped,
+    /// unless `termination_error` says otherwise.
+    #[error("{program} exceeded its {deadline:?} deadline{}", termination_outcome(.termination_error, " and was terminated"))]
     DeadlineExceeded {
         /// Program name.
         program: String,
         /// The deadline.
         deadline: Duration,
-        /// What the termination did.
+        /// What the termination did (partial if it failed).
         termination: TerminationReport,
+        /// Why termination failed, if it did.
+        termination_error: Option<Box<ProcessError>>,
         /// Bounded standard error tail.
         stderr_tail: Vec<u8>,
     },
-    /// Cancellation was requested; the group was terminated and the leader reaped.
-    #[error("{program} was cancelled and terminated")]
+    /// Cancellation was requested; the group was terminated and the leader
+    /// reaped, unless `termination_error` says otherwise.
+    #[error("{program} was cancelled{}", termination_outcome(.termination_error, " and terminated"))]
     Cancelled {
         /// Program name.
         program: String,
-        /// What the termination did.
+        /// What the termination did (partial if it failed).
         termination: TerminationReport,
+        /// Why termination failed, if it did.
+        termination_error: Option<Box<ProcessError>>,
         /// Bounded standard error tail.
         stderr_tail: Vec<u8>,
     },
-    /// Standard output exceeded its limit; the group was terminated.
-    #[error("{program} wrote more than {limit_bytes} bytes to standard output and was terminated")]
+    /// Standard output exceeded its limit; the group was terminated, unless
+    /// `termination_error` says otherwise.
+    #[error("{program} wrote more than {limit_bytes} bytes to standard output{}", termination_outcome(.termination_error, " and was terminated"))]
     StdoutLimitExceeded {
         /// Program name.
         program: String,
         /// The limit.
         limit_bytes: usize,
-        /// What the termination did.
+        /// What the termination did (partial if it failed).
         termination: TerminationReport,
+        /// Why termination failed, if it did.
+        termination_error: Option<Box<ProcessError>>,
     },
     /// The leader did not exit even after `SIGKILL` within the reap timeout.
     #[error("{program} (pid {pid}) could not be reaped within {timeout:?}")]
@@ -254,6 +263,15 @@ pub enum ProcessError {
         #[source]
         source: io::Error,
     },
+}
+
+/// Message suffix for an error whose termination may itself have failed.
+/// Nested process errors never render standard error, so neither does this.
+fn termination_outcome(failure: &Option<Box<ProcessError>>, terminated: &str) -> String {
+    match failure {
+        None => terminated.to_owned(),
+        Some(error) => format!("; terminating it failed: {error}"),
+    }
 }
 
 impl ProcessError {
@@ -575,9 +593,24 @@ impl OwnedChild {
     /// A leader that cannot be reaped is [`ProcessError::ReapTimedOut`].
     pub fn terminate(&mut self) -> Result<TerminationReport, ProcessError> {
         let mut report = TerminationReport::default();
+        self.terminate_into(&mut report)?;
+        Ok(report)
+    }
+
+    /// Terminates for one of `wait`'s error paths. A failed termination is
+    /// returned next to the partial report, so it cannot replace the primary
+    /// error (deadline, cancellation, stdout limit) and its stderr tail.
+    fn terminate_for_error(&mut self) -> (TerminationReport, Option<Box<ProcessError>>) {
+        let mut report = TerminationReport::default();
+        let failure = self.terminate_into(&mut report).err().map(Box::new);
+        (report, failure)
+    }
+
+    /// [`Self::terminate`], recording progress in `report` even on failure.
+    fn terminate_into(&mut self, report: &mut TerminationReport) -> Result<(), ProcessError> {
         if self.reaped {
             report.reaped = true;
-            return Ok(report);
+            return Ok(());
         }
         if self.leader_exited()? {
             // Group members can outlive the leader; they are still owed SIGTERM
@@ -602,7 +635,7 @@ impl OwnedChild {
         }
         report.exit = Some(self.reap_exited()?);
         report.reaped = true;
-        Ok(report)
+        Ok(())
     }
 
     fn take_stderr(&mut self) -> Vec<u8> {
@@ -623,11 +656,12 @@ impl OwnedChild {
         loop {
             self.drain()?;
             if self.stdout_exceeded {
-                let termination = self.terminate()?;
+                let (termination, termination_error) = self.terminate_for_error();
                 return Err(ProcessError::StdoutLimitExceeded {
                     program: self.program.clone(),
                     limit_bytes: self.stdout_limit.unwrap_or(0),
                     termination,
+                    termination_error,
                 });
             }
             if self.leader_exited()? {
@@ -641,25 +675,28 @@ impl OwnedChild {
                             exit: Some(outcome),
                             ..TerminationReport::default()
                         },
+                        termination_error: None,
                     });
                 }
                 return self.finish(outcome);
             }
             if cancel.should_cancel() {
-                let termination = self.terminate()?;
+                let (termination, termination_error) = self.terminate_for_error();
                 return Err(ProcessError::Cancelled {
                     program: self.program.clone(),
                     termination,
+                    termination_error,
                     stderr_tail: self.take_stderr(),
                 });
             }
             let elapsed = start.elapsed();
             if elapsed >= deadline {
-                let termination = self.terminate()?;
+                let (termination, termination_error) = self.terminate_for_error();
                 return Err(ProcessError::DeadlineExceeded {
                     program: self.program.clone(),
                     deadline,
                     termination,
+                    termination_error,
                     stderr_tail: self.take_stderr(),
                 });
             }
@@ -752,6 +789,41 @@ mod tests {
             ExitOutcome::from_status(ExitStatus::from_raw(9)),
             ExitOutcome::Signal(9)
         );
+    }
+
+    #[test]
+    fn failed_termination_keeps_primary_error_and_stderr() {
+        let error = ProcessError::DeadlineExceeded {
+            program: "ffmpeg".into(),
+            deadline: Duration::from_secs(3),
+            termination: TerminationReport {
+                sigterm_sent: true,
+                escalated_to_sigkill: true,
+                ..TerminationReport::default()
+            },
+            termination_error: Some(Box::new(ProcessError::ReapTimedOut {
+                program: "ffmpeg".into(),
+                pid: 42,
+                timeout: Duration::from_secs(5),
+            })),
+            stderr_tail: b"/patients/secret-name.mp4: stuck".to_vec(),
+        };
+        let message = error.to_string();
+        assert!(message.contains("deadline"), "{message}");
+        assert!(message.contains("could not be reaped"), "{message}");
+        assert!(!message.contains("was terminated"), "{message}");
+        assert!(!message.contains("secret"), "{message}");
+        assert_eq!(
+            error.stderr_tail(),
+            Some(&b"/patients/secret-name.mp4: stuck"[..])
+        );
+        let cancelled = ProcessError::Cancelled {
+            program: "ffmpeg".into(),
+            termination: TerminationReport::default(),
+            termination_error: None,
+            stderr_tail: Vec::new(),
+        };
+        assert_eq!(cancelled.to_string(), "ffmpeg was cancelled and terminated");
     }
 
     #[test]
