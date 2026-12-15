@@ -143,7 +143,10 @@ pub fn build_encoder_args(kind: EncoderKind, mode: QualityMode, fallback: bool) 
 }
 
 /// The argv of the NVENC availability probe (a 1 s lavfi encode to `null`).
+/// Encoder and preset come from the NVENC profile, so the probe tests what
+/// the encode path uses.
 pub fn nvenc_probe_argv() -> Vec<String> {
+    let profile = preferred_encoder(EncoderKind::Nvenc);
     [
         "ffmpeg",
         "-nostdin",
@@ -152,9 +155,9 @@ pub fn nvenc_probe_argv() -> Vec<String> {
         "-i",
         "testsrc=duration=1:size=256x256:rate=1",
         "-c:v",
-        "h264_nvenc",
-        "-preset",
-        "p1",
+        profile.name,
+        profile.preset_param,
+        profile.fallback_preset,
         "-an",
         "-f",
         "null",
@@ -243,5 +246,13 @@ mod tests {
         assert_eq!(argv.first().map(String::as_str), Some("ffmpeg"));
         assert_eq!(argv.last().map(String::as_str), Some("-"));
         assert!(argv.iter().any(|arg| arg == "-nostdin"));
+    }
+
+    #[test]
+    fn probe_tests_the_nvenc_profile() {
+        let profile = preferred_encoder(EncoderKind::Nvenc);
+        let argv = nvenc_probe_argv();
+        let expected = ["-c:v", profile.name, profile.preset_param, profile.fallback_preset];
+        assert!(argv.windows(4).any(|window| window == expected));
     }
 }
