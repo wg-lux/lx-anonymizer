@@ -23,7 +23,8 @@ fn line_filter(line: &[bool], radius: usize, erode: bool, out: &mut Vec<bool>) {
     }
     for i in 0..len {
         let start = i.saturating_sub(radius);
-        let end = (i + radius + 1).min(len);
+        // Saturate: a radius beyond the line clips to it instead of overflowing.
+        let end = i.saturating_add(radius).saturating_add(1).min(len);
         let set = prefix.get(end).copied().unwrap_or(0) - prefix.get(start).copied().unwrap_or(0);
         out.push(if erode { set == end - start } else { set > 0 });
     }
@@ -89,6 +90,18 @@ mod tests {
         assert_eq!(opened.count(), 36);
         assert!(!opened.get(1, 1));
         assert!(opened.get(5, 5));
+    }
+
+    #[test]
+    fn huge_radius_clips_to_the_image() {
+        let empty = Mask::from_vec(1, 1, vec![0]).unwrap();
+        assert_eq!(erode(&empty, usize::MAX).unwrap().count(), 0);
+        assert_eq!(dilate(&empty, usize::MAX).unwrap().count(), 0);
+        let mixed = Mask::from_vec(2, 3, vec![0, 1, 0, 0, 0, 0]).unwrap();
+        assert_eq!(erode(&mixed, usize::MAX).unwrap().count(), 0);
+        assert_eq!(dilate(&mixed, usize::MAX).unwrap().count(), 6);
+        let full = Mask::from_vec(2, 3, vec![1; 6]).unwrap();
+        assert_eq!(erode(&full, usize::MAX).unwrap().count(), 6);
     }
 
     #[test]
