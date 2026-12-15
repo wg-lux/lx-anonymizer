@@ -1,7 +1,7 @@
-from lx_anonymizer.runtime_types import Box
-from lx_anonymizer.setup.custom_logger import get_logger
+"""ROI expansion facade; the native extension is the single implementation."""
 
-logger = get_logger(__name__)
+from lx_anonymizer._native import native
+from lx_anonymizer.runtime_types import Box
 
 
 def expand_roi(
@@ -13,23 +13,12 @@ def expand_roi(
     image_shape: tuple[int, int, int] | tuple[int, int],
 ) -> Box:
     """
-    Expand the ROI by a certain number of pixels in all directions and ensure it is within image boundaries.
+    Expand the ROI by ``expansion`` pixels on every side, clamped to the image.
 
-    Parameters:
-    startX, startY, endX, endY: int
-        The starting and ending coordinates of the ROI.
-    expansion: int
-        The number of pixels to expand the ROI in all directions.
-    image_shape: tuple
-        The shape of the image to ensure the expanded ROI is within the bounds.
-
-    Returns:
-    tuple
-        The expanded ROI coordinates.
+    ``image_shape`` is a NumPy shape ``(height, width[, channels])``. An inverted
+    ROI, a negative expansion or negative image dimensions raise
+    ``NativeValidationError`` (a ``ValueError``).
     """
-    startX = max(0, startX - expansion)
-    startY = max(0, startY - expansion)
-    endX = min(image_shape[1], endX + expansion)
-    endY = min(image_shape[0], endY + expansion)
-    logger.debug(f"Expanded ROI to ({startX}, {startY}, {endX}, {endY})")
-    return (startX, startY, endX, endY)
+    return native.expand_roi(
+        startX, startY, endX, endY, expansion, image_shape[0], image_shape[1]
+    )

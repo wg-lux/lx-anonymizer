@@ -4,17 +4,13 @@ from __future__ import annotations
 # integration boundary.
 # pyright: reportMissingTypeStubs=false, reportUnknownArgumentType=false, reportUnknownMemberType=false, reportUnknownVariableType=false
 import argparse
-import csv
-import hashlib
-import hmac
 import json
 import logging
 import os
 import tempfile
 import warnings
-from collections.abc import Mapping, MutableMapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import asdict, dataclass
-from datetime import date, timedelta
 from pathlib import Path
 from typing import cast
 
@@ -24,6 +20,8 @@ from PIL import Image
 from pydicom.dataset import Dataset, FileMetaDataset  # type: ignore[import-untyped]
 from pydicom.uid import UID, ExplicitVRLittleEndian  # type: ignore[import-untyped]
 
+from lx_anonymizer._atomic import atomic_write_text
+from lx_anonymizer._native import native
 from lx_anonymizer.region_processing.box_operations import Box, fill_boxes
 from lx_anonymizer.runtime_types import (
     ImageArray as ImageArray,
@@ -39,48 +37,22 @@ from lx_anonymizer.text_detection.phi_region_detector import (
 logger = logging.getLogger(__name__)
 
 
-_DIRECT_TEXT_KEYWORDS = frozenset(
-    {
-        "AccessionNumber",
-        "AdditionalPatientHistory",
-        "AdmittingDiagnosesDescription",
-        "InstitutionAddress",
-        "InstitutionName",
-        "InstitutionalDepartmentName",
-        "MedicalAlerts",
-        "MilitaryRank",
-        "Occupation",
-        "OtherPatientIDs",
-        "OtherPatientNames",
-        "PatientAddress",
-        "PatientComments",
-        "PatientMotherBirthName",
-        "PatientTelephoneNumbers",
-        "ReferringPhysicianAddress",
-        "ReferringPhysicianTelephoneNumbers",
-        "RequestingService",
-        "StudyID",
-    }
-)
-
-_UID_KEYWORD_EXCLUSIONS = frozenset(
-    {
-        "CodingSchemeUID",
-        "ContextGroupExtensionCreatorUID",
-        "ImplementationClassUID",
-        "MediaStorageSOPClassUID",
-        "ReferencedSOPClassUID",
-        "RelatedGeneralSOPClassUID",
-        "SOPClassUID",
-        "TransferSyntaxUID",
-    }
-)
-
-_FREE_TEXT_VRS = frozenset({"AE", "LO", "LT", "SH", "ST", "UC", "UR", "UT"})
-
-
 class DicomAnonymizationError(RuntimeError):
     """Raised when an output DICOM cannot satisfy anonymization invariants."""
+
+
+def _dicom_call[T, **P](
+    operation: Callable[P, T], *args: P.args, **kwargs: P.kwargs
+) -> T:
+    try:
+        return operation(*args, **kwargs)
+    except (
+        native.NativeValidationError,
+        native.NativeIntegrityError,
+        native.NativeInvariantError,
+        OverflowError,
+    ) as exc:
+        raise DicomAnonymizationError(str(exc)) from None
 
 
 @dataclass(frozen=True)
@@ -152,15 +124,12 @@ class StablePseudonymRegistry:
         patient_mappings: Mapping[str, str] | None = None,
         uid_mappings: Mapping[str, str] | None = None,
     ) -> None:
-        if len(secret) < 32:
-            raise DicomAnonymizationError(
-                "pseudonym secret must contain at least 32 bytes"
-            )
-        self._secret = secret
-        self._patient_mappings: dict[str, str] = dict(patient_mappings or {})
-        self._uid_mappings: dict[str, str] = dict(uid_mappings or {})
-        _validate_one_to_one(self._patient_mappings, "patient")
-        _validate_one_to_one(self._uid_mappings, "UID")
+        self._native = _dicom_call(
+            native.create_dicom_pseudonym_registry,
+            secret,
+            list((patient_mappings or {}).items()),
+            list((uid_mappings or {}).items()),
+        )
 
     @classmethod
     def from_files(
@@ -179,76 +148,28 @@ class StablePseudonymRegistry:
 
     @property
     def patient_mappings(self) -> Mapping[str, str]:
-        return self._patient_mappings
+        return self._native.patient_mappings()
 
     @property
     def uid_mappings(self) -> Mapping[str, str]:
-        return self._uid_mappings
+        return self._native.uid_mappings()
 
     def patient_id(self, original: str) -> str:
-        normalized = original.strip()
-        if not normalized:
-            raise DicomAnonymizationError("PatientID must not be empty")
-        existing = self._patient_mappings.get(normalized)
-        if existing is not None:
-            return existing
-        digest = self._digest("patient", normalized).hex()
-        pseudonym = f"PAT_{digest[:32]}"
-        self._insert_unique(self._patient_mappings, normalized, pseudonym, "patient")
-        return pseudonym
+        return _dicom_call(self._native.patient_id, original)
 
     def uid(self, original: str) -> str:
-        normalized = original.strip()
-        if not normalized:
-            raise DicomAnonymizationError("UID must not be empty")
-        existing = self._uid_mappings.get(normalized)
-        if existing is not None:
-            return existing
-        value = int.from_bytes(self._digest("uid", normalized)[:16], "big")
-        pseudonym = f"2.25.{value}"
-        self._insert_unique(self._uid_mappings, normalized, pseudonym, "UID")
-        return pseudonym
+        return _dicom_call(self._native.uid, original)
 
     def date_shift_days(self, patient_id: str) -> int:
-        value = int.from_bytes(self._digest("date-shift", patient_id)[:4], "big")
-        magnitude = (value % 3650) + 1
-        return -magnitude if value & 1 else magnitude
+        return _dicom_call(self._native.date_shift_days, patient_id)
 
     def write_csvs(self, directory: Path) -> tuple[Path, Path]:
         directory.mkdir(parents=True, exist_ok=True)
         patient_path = directory / "patient_id_mapping.csv"
         uid_path = directory / "uid_mapping.csv"
-        _write_mapping_csv(patient_path, self._patient_mappings)
-        _write_mapping_csv(uid_path, self._uid_mappings)
+        _write_mapping_csv(patient_path, self.patient_mappings)
+        _write_mapping_csv(uid_path, self.uid_mappings)
         return patient_path, uid_path
-
-    def _digest(self, namespace: str, value: str) -> bytes:
-        return hmac.new(
-            self._secret,
-            f"{namespace}:{value}".encode("utf-8"),
-            hashlib.sha256,
-        ).digest()
-
-    @staticmethod
-    def _insert_unique(
-        mappings: MutableMapping[str, str],
-        original: str,
-        pseudonym: str,
-        label: str,
-    ) -> None:
-        conflicting = next(
-            (
-                old
-                for old, new in mappings.items()
-                if new == pseudonym and old != original
-            ),
-            None,
-        )
-        if conflicting is not None:
-            raise DicomAnonymizationError(
-                f"{label} pseudonym collision for {original!r} and {conflicting!r}"
-            )
-        mappings[original] = pseudonym
 
 
 class DicomAnonymizer:
@@ -405,7 +326,7 @@ def write_export_artifacts(
     artifact_root.mkdir(parents=True, exist_ok=True)
     patient_path, uid_path = registry.write_csvs(artifact_root)
     summary_path = artifact_root / "dicom_export_summary.json"
-    _atomic_write_text(
+    atomic_write_text(
         summary_path,
         json.dumps(asdict(summary), indent=2, ensure_ascii=True) + "\n",
     )
@@ -439,7 +360,7 @@ def write_validator_config(
         "log_level": "info",
         "report_series": "False",
     }
-    _atomic_write_text(path, json.dumps(payload, indent=2) + "\n")
+    atomic_write_text(path, json.dumps(payload, indent=2) + "\n")
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -592,42 +513,39 @@ def _sanitize_dataset(
     forbidden_text: str,
 ) -> None:
     for element in list(dataset):
-        if element.tag.is_private:
-            del dataset[element.tag]
-            continue
-        if element.VR == "SQ":
-            for item in element.value:
-                _sanitize_dataset(
-                    item,
-                    registry=registry,
-                    date_shift_days=date_shift_days,
-                    forbidden_text=forbidden_text,
-                )
-            continue
-
-        keyword = str(element.keyword or "")
-        if keyword == "PatientID":
-            element.value = registry.patient_id(str(element.value))
-        elif element.VR == "PN":
-            element.value = "ANON^PATIENT" if keyword == "PatientName" else ""
-        elif element.VR == "UI" and _should_map_uid(keyword):
-            element.value = _map_uid_value(element.value, registry)
-        elif element.VR == "DA":
-            element.value = _shift_date_value(element.value, date_shift_days)
-        elif element.VR == "DT":
-            element.value = _shift_datetime_value(element.value, date_shift_days)
-        elif keyword in _DIRECT_TEXT_KEYWORDS:
-            element.value = ""
-        elif element.VR in _FREE_TEXT_VRS and forbidden_text in str(element.value):
-            element.value = ""
-
-
-def _should_map_uid(keyword: str) -> bool:
-    return (
-        bool(keyword)
-        and keyword not in _UID_KEYWORD_EXCLUSIONS
-        and not keyword.endswith("ClassUID")
-    )
+        rule = native.dicom_element_rule(
+            int(element.tag), element.keyword or "", element.VR
+        )
+        match rule:
+            case "delete":
+                del dataset[element.tag]
+            case "sequence":
+                for item in element.value:
+                    _sanitize_dataset(
+                        item,
+                        registry=registry,
+                        date_shift_days=date_shift_days,
+                        forbidden_text=forbidden_text,
+                    )
+            case "patient_id":
+                element.value = registry.patient_id(str(element.value))
+            case "patient_name":
+                element.value = "ANON^PATIENT"
+            case "clear_person_name" | "clear":
+                element.value = ""
+            case "uid":
+                element.value = _map_uid_value(element.value, registry)
+            case "date":
+                element.value = _shift_date_value(element.value, date_shift_days)
+            case "datetime":
+                element.value = _shift_datetime_value(element.value, date_shift_days)
+            case "free_text":
+                if forbidden_text in str(element.value):
+                    element.value = ""
+            case "keep":
+                pass
+            case _:
+                raise DicomAnonymizationError("unrecognized DICOM element rule")
 
 
 def _map_uid_value(value: object, registry: StablePseudonymRegistry) -> object:
@@ -648,14 +566,7 @@ def _shift_date_value(value: object, days: int) -> object:
 
 
 def _shift_date_text(value: str, days: int) -> str:
-    raw = value.strip()
-    if not raw:
-        return raw
-    try:
-        parsed = date.fromisoformat(f"{raw[0:4]}-{raw[4:6]}-{raw[6:8]}")
-    except (ValueError, IndexError):
-        return ""
-    return (parsed + timedelta(days=days)).strftime("%Y%m%d")
+    return _dicom_call(native.shift_dicom_date, value, days)
 
 
 def _shift_datetime_value(value: object, days: int) -> object:
@@ -667,11 +578,7 @@ def _shift_datetime_value(value: object, days: int) -> object:
 
 
 def _shift_datetime_text(value: str, days: int) -> str:
-    raw = value.strip()
-    if len(raw) < 8:
-        return "" if raw else raw
-    shifted = _shift_date_text(raw[:8], days)
-    return f"{shifted}{raw[8:]}" if shifted else ""
+    return _dicom_call(native.shift_dicom_datetime, value, days)
 
 
 def _synchronize_file_meta(
@@ -718,32 +625,17 @@ def _frame_to_image(dataset: Dataset, frame: PixelArray) -> Image.Image:
 
 
 def _normalize_grayscale(pixels: PixelArray) -> ImageArray:
-    values = pixels.astype(np.float32, copy=False)
-    finite = values[np.isfinite(values)]
-    if finite.size == 0:
-        raise DicomAnonymizationError("DICOM pixels contain no finite values")
-    lower, upper = np.percentile(finite, (0.5, 99.5))
-    if upper <= lower:
-        lower, upper = float(np.min(finite)), float(np.max(finite))
-    if upper <= lower:
-        return np.zeros(values.shape, dtype=np.uint8)
-    scaled = (values - lower) * (255.0 / (upper - lower))
-    return np.clip(scaled, 0.0, 255.0).astype(np.uint8)
+    return _dicom_call(
+        native.normalize_dicom_grayscale, np.ascontiguousarray(pixels, dtype=np.float32)
+    )
 
 
 def _normalize_color(pixels: PixelArray) -> ImageArray:
     color = pixels[..., :3]
     if color.dtype == np.uint8:
         return cast(ImageArray, color)
-    values = color.astype(np.float32, copy=False)
-    finite = values[np.isfinite(values)]
-    if finite.size == 0:
-        raise DicomAnonymizationError("DICOM pixels contain no finite values")
-    lower, upper = float(np.min(finite)), float(np.max(finite))
-    if upper <= lower:
-        return np.zeros(values.shape, dtype=np.uint8)
-    return np.clip((values - lower) * (255.0 / (upper - lower)), 0.0, 255.0).astype(
-        np.uint8
+    return _dicom_call(
+        native.normalize_dicom_color, np.ascontiguousarray(color, dtype=np.float32)
     )
 
 
@@ -753,9 +645,7 @@ def _black_pixel_value(dataset: Dataset) -> int:
     monochrome1 = (
         str(getattr(dataset, "PhotometricInterpretation", "")) == "MONOCHROME1"
     )
-    if monochrome1:
-        return (1 << (bits_stored - (1 if signed else 0))) - 1
-    return -(1 << (bits_stored - 1)) if signed else 0
+    return _dicom_call(native.black_pixel_value, bits_stored, signed, monochrome1)
 
 
 def _replace_pixel_data(dataset: Dataset, pixels: PixelArray) -> None:
@@ -844,68 +734,18 @@ def _atomic_save_dataset(dataset: Dataset, destination: Path) -> None:
     )
 
 
-def _atomic_write_text(path: Path, payload: str) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fd, temp_name = tempfile.mkstemp(
-        prefix=f".{path.name}.", suffix=".tmp", dir=path.parent
-    )
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8", newline="") as stream:
-            stream.write(payload)
-            stream.flush()
-            os.fsync(stream.fileno())
-        os.replace(temp_name, path)
-    finally:
-        Path(temp_name).unlink(missing_ok=True)
-
-
 def _read_mapping_csv(path: Path | None) -> dict[str, str]:
     if path is None:
         return {}
     resolved = path.expanduser().resolve()
     if not resolved.is_file():
         raise DicomAnonymizationError(f"mapping CSV does not exist: {resolved}")
-    mappings: dict[str, str] = {}
     with resolved.open("r", encoding="utf-8", newline="") as stream:
-        reader = csv.DictReader(stream)
-        if reader.fieldnames != ["id_old", "id_new"]:
-            raise DicomAnonymizationError(
-                f"mapping CSV must have id_old,id_new columns: {resolved}"
-            )
-        for row in reader:
-            old, new = row["id_old"].strip(), row["id_new"].strip()
-            if not old or not new:
-                raise DicomAnonymizationError(
-                    f"mapping CSV contains an empty value: {resolved}"
-                )
-            previous = mappings.get(old)
-            if previous is not None and previous != new:
-                raise DicomAnonymizationError(
-                    f"mapping CSV contains conflicting rows for {old!r}"
-                )
-            mappings[old] = new
-    _validate_one_to_one(mappings, "CSV")
-    return mappings
+        return _dicom_call(native.parse_mapping_csv, stream.read())
 
 
 def _write_mapping_csv(path: Path, mappings: Mapping[str, str]) -> None:
-    rows = ["id_old,id_new"]
-    for old, new in sorted(mappings.items()):
-        rows.append(f"{_csv_cell(old)},{_csv_cell(new)}")
-    _atomic_write_text(path, "\n".join(rows) + "\n")
-
-
-def _csv_cell(value: str) -> str:
-    if any(character in value for character in (",", '"', "\n", "\r")):
-        return f'"{value.replace(chr(34), chr(34) * 2)}"'
-    return value
-
-
-def _validate_one_to_one(mappings: Mapping[str, str], label: str) -> None:
-    if any(not old.strip() or not new.strip() for old, new in mappings.items()):
-        raise DicomAnonymizationError(f"{label} mappings must not contain empty values")
-    if len(set(mappings.values())) != len(mappings):
-        raise DicomAnonymizationError(f"{label} mappings must be one-to-one")
+    atomic_write_text(path, native.render_mapping_csv(dict(mappings)))
 
 
 if __name__ == "__main__":

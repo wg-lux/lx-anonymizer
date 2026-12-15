@@ -11,6 +11,9 @@ responsibilities:
 boundaries:
 - Region proposals must not gate required OCR coverage or replace caller-owned masking acceptance.
 entrypoints:
+- name: EAST detection
+  file: east_text_detection.py
+  purpose: Shared detector for validated image paths and in-memory PIL pages, without temporary page files.
 - name: PHI detector
   file: phi_region_detector.py
   purpose: Region proposal inference
@@ -22,6 +25,7 @@ entrypoints:
   purpose: OCR bounding-box detection
 dependencies:
   internal:
+  - rust
   - lx_anonymizer/region_processing
   - lx_anonymizer/ocr
   - models

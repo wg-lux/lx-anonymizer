@@ -3,6 +3,7 @@ import os
 import time
 from collections.abc import Mapping, Sequence
 from pathlib import Path
+from threading import Lock
 from typing import Optional, Protocol, cast
 
 import gender_guesser.detector as gender_detector  # type: ignore[import-untyped]
@@ -19,6 +20,7 @@ from lx_dtypes.models.meta.ReportMeta import (
 from PIL import Image
 
 from lx_anonymizer import __version__ as lx_anonymizer_version
+from lx_anonymizer._native import native
 from lx_anonymizer.anonymization.anonymizer import Anonymizer
 from lx_anonymizer.anonymization.sensitive_region_cropper import (
     SensitiveRegionCropper,
@@ -83,7 +85,7 @@ class PatientPseudonymResolver(Protocol):
 
 
 class ReportReader(ReportReaderExtractionMixin):
-    _extraction_evidence: ReportExtractionEvidence | None = None
+    _state: native.ReportReaderRunState
 
     _SUPPORTED_FLAG_KEYS = {
         "patient_info_line",
@@ -151,8 +153,8 @@ class ReportReader(ReportReaderExtractionMixin):
         self.llm_available = False
         self.ollama_available = False
 
-        # initialize global sensitive meta
-        self.sensitive_meta = SensitiveMeta()
+        self._report_run_lock = Lock()
+        self._reset_run_state()
 
         if not settings.LLM_ENABLED:
             logger.info(
@@ -161,6 +163,20 @@ class ReportReader(ReportReaderExtractionMixin):
             )
         else:
             self._initialize_llm_extractor()
+
+    @property
+    def sensitive_meta(self) -> SensitiveMeta:
+        metadata = self._state.sensitive_meta
+        if metadata is None:
+            raise RuntimeError("Report run state has no sensitive metadata model")
+        return metadata
+
+    @sensitive_meta.setter
+    def sensitive_meta(self, value: SensitiveMeta) -> None:
+        self._state.sensitive_meta = value
+
+    def _reset_run_state(self) -> None:
+        self._state = native.create_report_reader_run_state(SensitiveMeta())
 
     def _initialize_llm_extractor(self) -> None:
         """Initialize the configured provider or retain the local safe fallback."""
@@ -343,39 +359,41 @@ class ReportReader(ReportReaderExtractionMixin):
     ) -> ReportAnonymizationResult:
         from lx_anonymizer.llm.llm_extractor import LLMMetadataExtractor
 
-        extractor = getattr(self, "llm_extractor", None)
-        chain = (
-            extractor.model_chain
-            if isinstance(extractor, LLMMetadataExtractor)
-            else None
-        )
-        try:
+        with self._own_report_reader():
+            extractor = getattr(self, "llm_extractor", None)
+            chain = (
+                extractor.model_chain
+                if isinstance(extractor, LLMMetadataExtractor)
+                else None
+            )
             try:
-                if chain is not None:
-                    chain.reset()
-                return self._process_report_owned(request)
-            finally:
-                if chain is not None:
-                    chain.close()
-        except ReportAnonymizationError as exc:
-            # The public worker boundary must also suppress third-party causes.
-            for error_type in (
-                AnonymizationArtifactError,
-                ArtifactAlreadyExistsError,
-                OperationDeadlineExceededError,
-                ProviderUnavailableError,
-                ReportContractError,
-                SourceIdentityMismatchError,
-            ):
-                if type(exc) is error_type:
-                    raise error_type(
-                        f"report processing failed: {error_type.__name__}"
-                    ) from None
-            raise ReportAnonymizationError("report processing failed") from None
-        except ModelCleanupError:
-            raise ModelCleanupError("report model cleanup failed") from None
-        except Exception:
-            raise AnonymizationArtifactError("report processing failed") from None
+                try:
+                    self._reset_run_state()
+                    if chain is not None:
+                        chain.reset()
+                    return self._process_report_owned(request)
+                finally:
+                    if chain is not None:
+                        chain.close()
+            except ReportAnonymizationError as exc:
+                # The public worker boundary must also suppress third-party causes.
+                for error_type in (
+                    AnonymizationArtifactError,
+                    ArtifactAlreadyExistsError,
+                    OperationDeadlineExceededError,
+                    ProviderUnavailableError,
+                    ReportContractError,
+                    SourceIdentityMismatchError,
+                ):
+                    if type(exc) is error_type:
+                        raise error_type(
+                            f"report processing failed: {error_type.__name__}"
+                        ) from None
+                raise ReportAnonymizationError("report processing failed") from None
+            except ModelCleanupError:
+                raise ModelCleanupError("report model cleanup failed") from None
+            except Exception:
+                raise AnonymizationArtifactError("report processing failed") from None
 
     def _process_report_owned(
         self,
@@ -419,7 +437,7 @@ class ReportReader(ReportReaderExtractionMixin):
                 f"attempt output already exists: {attempt_name}"
             )
 
-        self._extraction_evidence = None
+        state = self._state
         process_request = ReportProcessRequest(
             pdf_path=request.source_path,
             image_path=None,
@@ -436,7 +454,7 @@ class ReportReader(ReportReaderExtractionMixin):
                 request,
                 phase=ReportAnonymizationPhase.EXTRACT_TEXT,
             )
-            process_result = self._process_report_request(process_request)
+            process_result = self._process_request_with_state(process_request)
             from lx_anonymizer.llm.llm_extractor import LLMMetadataExtractor
 
             extractor = getattr(self, "llm_extractor", None)
@@ -474,7 +492,7 @@ class ReportReader(ReportReaderExtractionMixin):
                     "source content changed during report anonymization"
                 )
 
-            evidence = self._extraction_evidence
+            evidence = state.extraction_evidence
             if evidence is None:
                 raise AnonymizationArtifactError("metadata extraction evidence missing")
             artifact_size = temporary_path.stat().st_size
@@ -590,8 +608,12 @@ class ReportReader(ReportReaderExtractionMixin):
     def _process_report_request(
         self, request: ReportProcessRequest
     ) -> ReportProcessResult:
-        self.sensitive_meta = SensitiveMeta()
-        self._extraction_evidence = None
+        self._reset_run_state()
+        return self._process_request_with_state(request)
+
+    def _process_request_with_state(
+        self, request: ReportProcessRequest
+    ) -> ReportProcessResult:
         source_text = self._load_report_text(request)
         if source_text is None:
             return self._empty_process_result(request)
@@ -616,10 +638,10 @@ class ReportReader(ReportReaderExtractionMixin):
             pdf_path=request.pdf_path,
             use_provider_llm=use_provider_llm,
         )
-        self.sensitive_meta.safe_update(report_meta)
 
+        sensitive_meta = self.sensitive_meta
         patient_pseudonym = (
-            self.patient_pseudonym_resolver(self.sensitive_meta)
+            self.patient_pseudonym_resolver(sensitive_meta)
             if self.patient_pseudonym_resolver is not None
             else None
         )
@@ -640,7 +662,7 @@ class ReportReader(ReportReaderExtractionMixin):
             use_provider_llm=use_provider_llm,
         )
 
-        self.sensitive_meta.safe_update(report_meta)
+        sensitive_meta.safe_update(report_meta)
         return ReportProcessResult(
             text=text,
             anonymized_text=anonymized_text,
@@ -658,7 +680,7 @@ class ReportReader(ReportReaderExtractionMixin):
         self, report_meta: Mapping[str, object]
     ) -> dict[str, object]:
         payload = sensitive_meta_to_dict(self.sensitive_meta)
-        payload.update(dict(report_meta))
+        payload.update(report_meta)
         payload["paper_evaluation_metrics"] = build_report_paper_evaluation_metrics(
             report_meta
         ).model_dump(mode="json")
@@ -850,7 +872,7 @@ class ReportReader(ReportReaderExtractionMixin):
                     # An empty provider response is valid evidence, but does not
                     # bypass a configured local opportunity to find identifiers.
                     continue
-                self._extraction_evidence = ReportExtractionEvidence(
+                self._state.extraction_evidence = ReportExtractionEvidence(
                     outcome="findings" if count else "empty",
                     backend="configured_llm",
                     finding_count=count,
@@ -862,15 +884,16 @@ class ReportReader(ReportReaderExtractionMixin):
                 report_meta = self._validated_report_meta(
                     self.extract_report_meta(text, pdf_path)
                 )
-                self._extraction_evidence = ReportExtractionEvidence(
+                self._state.extraction_evidence = ReportExtractionEvidence(
                     outcome="fallback",
                     backend="spacy_regex",
                     finding_count=self._metadata_field_count(report_meta),
                     provider_attempted=provider_attempted,
                     provider_failure=provider_failure,
                 )
-            self.sensitive_meta.safe_update(report_meta)
-            return self.sensitive_meta.to_dict()
+            sensitive_meta = self.sensitive_meta
+            sensitive_meta.safe_update(report_meta)
+            return sensitive_meta.to_dict()
         if provider_failure is not None:
             raise ProviderUnavailableError(
                 "report metadata provider failed without fallback"
@@ -931,7 +954,7 @@ class ReportReader(ReportReaderExtractionMixin):
                 }
             ),
         )
-        evidence = self._extraction_evidence
+        evidence = self._state.extraction_evidence
         detector_sources = (
             ["llm"]
             if evidence is not None and evidence.backend == "configured_llm"
@@ -1011,6 +1034,6 @@ class ReportReader(ReportReaderExtractionMixin):
 
     @staticmethod
     def _should_attempt_report_llm(text: str) -> bool:
-        return bool(
-            text and len(text.strip()) >= int(settings.REPORT_LLM_MIN_TEXT_LENGTH)
+        return native.should_attempt_report_llm(
+            text, max(0, int(settings.REPORT_LLM_MIN_TEXT_LENGTH))
         )

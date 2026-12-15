@@ -1,0 +1,16 @@
+[package]
+name = "lx-dicom-text"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+chrono = { version = "0.4.45", default-features = false, features = ["std"] }
+hmac = "0.12.1"
+regex = "1.12"
+regex-syntax = "0.8"
+sha2 = "0.10.9"
+thiserror = "2"
+
+[lints]
+workspace = true

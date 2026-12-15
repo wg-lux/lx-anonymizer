@@ -10,12 +10,24 @@ responsibilities:
 boundaries:
 - Do not add durable persistence, publication, leases or retry authority; endoreg-db owns them.
 entrypoints:
+- name: Branching strategy
+  file: BRANCHING.md
+  purpose: Branch roles, pull request targets and release flow.
+- name: Branch policy
+  file: .github/workflows/branch-policy.yml
+  purpose: Restrict pull requests to main to release sources.
 - name: lx-anonymizer
   file: lx_anonymizer/cli.py
   purpose: Public command-line interface
 - name: Contributor guidance
   file: AGENTS.md
   purpose: Required operating rules
+- name: Release workflow
+  file: .github/workflows/publish.yml
+  purpose: Publishes the complete verified release distribution set to PyPI.
+- name: Distribution builds
+  file: .github/workflows/build-distributions.yml
+  purpose: Build Linux and macOS wheels, verify installed wheels and rebuild from the source archive.
 dependencies:
   internal: []
   external:
@@ -31,7 +43,7 @@ submodules:
 - name: rust
   path: rust
   manifest: rust/structure.yml
-  summary: PyO3 native library for bounded OCR normalization, ranking and compute acceleration.
+  summary: PyO3 native library and pure-Rust domain crates for OCR text quality, box geometry and compute acceleration.
 - name: scripts
   path: scripts
   manifest: scripts/structure.yml
@@ -72,6 +84,10 @@ files:
 - path: .github/workflows
   purpose: CI and release pipelines
 - path: typings
-  purpose: Third-party typing boundaries
+  purpose: Third-party typing boundaries, including optional OCR and model backends
 - path: pyproject.toml
-  purpose: Dependencies, commands and build configuration
+  purpose: Dependencies, commands and Maturin configuration for the required PyO3 extension
+- path: Cargo.toml
+  purpose: Native crate, workspace members and the panic-free clippy deny gate
+- path: clippy.toml
+  purpose: Allows the denied panic lints inside test code only

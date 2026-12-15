@@ -4,6 +4,7 @@ import cv2
 import numpy as np
 from PIL import Image, ImageEnhance, ImageFilter, ImageOps
 
+from lx_anonymizer.region_processing.region_detector import expand_roi as expand_roi
 from lx_anonymizer.runtime_types import ImageArray
 
 
@@ -122,34 +123,6 @@ def preprocess_image(
             image = Image.fromarray(rotated)
 
     return image
-
-
-def expand_roi(
-    startX: int,
-    startY: int,
-    endX: int,
-    endY: int,
-    margin: int,
-    image_shape: tuple[int, int],
-) -> tuple[int, int, int, int]:
-    """
-    Expand region of interest by a margin, ensuring it stays within image boundaries.
-
-    Parameters:
-        startX, startY, endX, endY: int - Original ROI coordinates
-        margin: int - Expansion margin in pixels
-        image_shape: tuple - (height, width) of the image
-
-    Returns:
-        tuple - (startX, startY, endX, endY) expanded coordinates
-    """
-    height, width = image_shape[:2]
-    return (
-        max(startX - margin, 0),
-        max(startY - margin, 0),
-        min(endX + margin, width),
-        min(endY + margin, height),
-    )
 
 
 def optimize_image_for_medical_text(image: Image.Image) -> Image.Image:

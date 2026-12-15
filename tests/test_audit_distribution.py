@@ -16,12 +16,19 @@ def _load_audit_module() -> ModuleType:
     return module
 
 
+NATIVE_STUB = "lx_anonymizer/_lx_anonymizer_native.pyi"
+
+
 def _write_wheel(
     path: Path,
     members: dict[str, str],
     metadata: str | None = None,
+    *,
+    include_stub: bool = True,
 ) -> None:
     with zipfile.ZipFile(path, "w") as archive:
+        if include_stub:
+            archive.writestr(NATIVE_STUB, "def native_abi_version() -> int: ...\n")
         for name, content in members.items():
             archive.writestr(name, content)
         archive.writestr(
@@ -29,7 +36,7 @@ def _write_wheel(
             metadata or "Metadata-Version: 2.4\nName: lx-anonymizer\nVersion: 0.0.0\n",
         )
         archive.writestr(
-            "lx_anonymizer/_lx_anonymizer_native.cpython-312-x86_64-linux-gnu.so",
+            "lx_anonymizer/_lx_anonymizer_native.abi3.so",
             "",
         )
 
@@ -91,9 +98,7 @@ class FrameCleanerVideoMixin:
     assert audit_distribution.audit_artifact(wheel) == []
 
 
-@pytest.mark.parametrize(
-    "requirement", ["tesserocr>=2.9.1", "rapidocr>=3.8.1", "ultralytics>=8.4.47"]
-)
+@pytest.mark.parametrize("requirement", ["tesserocr>=2.9.1", "pytesseract>=0.3.13"])
 def test_distribution_audit_allows_baseline_capabilities(
     tmp_path: Path, requirement: str
 ) -> None:
@@ -125,6 +130,9 @@ class FrameCleaner:
         "pre-commit",
         "types-requests",
         "onnxruntime",
+        "rapidocr",
+        "torch",
+        "ultralytics",
         "protobuf",
         "puccinialin",
     ],
@@ -145,3 +153,35 @@ def test_distribution_audit_rejects_optional_tools_in_baseline(
     errors = audit_distribution.audit_artifact(wheel)
     assert len(errors) == 1
     assert f"forbidden base dependency {requirement!r}" in errors[0]
+
+
+def test_distribution_audit_requires_native_type_stub(tmp_path: Path) -> None:
+    audit_distribution = _load_audit_module()
+    wheel = tmp_path / "lx_anonymizer-0.0.0-py3-none-any.whl"
+    _write_wheel(
+        wheel,
+        {"lx_anonymizer/frame_cleaner/cleaner.py": "class FrameCleaner: pass\n"},
+        include_stub=False,
+    )
+    errors = audit_distribution.audit_artifact(wheel)
+    assert errors == [f"{wheel}: wheel is missing the native type stub {NATIVE_STUB}"]
+
+
+@pytest.mark.parametrize(
+    "member",
+    [
+        "Cargo.toml",
+        "Cargo.lock",
+        "rust/lx-anonymizer-native/src/lib.rs",
+        "lx_anonymizer/_lx_anonymizer_native.so",
+        "other/lx_anonymizer/_lx_anonymizer_native.abi3.so",
+    ],
+)
+def test_wheel_rejects_rust_inputs_and_extra_binaries(
+    tmp_path: Path, member: str
+) -> None:
+    wheel = tmp_path / "bad.whl"
+    _write_wheel(wheel, {"lx_anonymizer/frame_cleaner/cleaner.py": "", member: ""})
+    errors = _load_audit_module().audit_artifact(wheel)
+    assert len(errors) == 1
+    assert member in errors[0]

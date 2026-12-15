@@ -3,11 +3,12 @@ from typing import cast
 from unittest.mock import Mock, patch
 
 import pytest
+import requests
 from lx_dtypes.models.meta.ReportMeta import ReportProcessRequest, ReportReaderFlags
 from lx_dtypes.models.meta.VideoMeta import FrameCleanerAccumulatedMeta
 
 from lx_anonymizer.anonymization.text_anonymizer import anonymize_text
-from lx_anonymizer.frame_cleaner import FrameCleaner
+from lx_anonymizer.frame_cleaner import FrameCleaner, FrameCleanerSamplingProfile
 from lx_anonymizer.llm.llm_extractor import LLMMetadataExtractor
 from lx_anonymizer.ner.frame_metadata_extractor import FrameMetadataExtractor
 from lx_anonymizer.ner.spacy_extractor import PatientDataExtractor
@@ -59,12 +60,38 @@ def _frame_cleaner_stub() -> FrameCleaner:
         FrameMetadataExtractor,
         _FrameMetadataExtractorStub(),
     )
-    fc.sensitive_meta = SensitiveMeta()
+    fc.sampling_profile = FrameCleanerSamplingProfile.from_quality_profile("balanced")
+    fc._reset_run_state()  # pyright: ignore[reportPrivateUsage]
     return fc
+
+
+@pytest.mark.parametrize(
+    ("key", "value", "source", "expected"),
+    [
+        ("last_name", "Müller", "Patientin Müller", True),
+        ("last_name", "Müller-Schmidt", "Müller Schmidt", True),
+        ("last_name", "Müller", "Müllerberg", False),
+        ("last_name", "Dr. Müller", "Dr. Müller", False),
+        ("first_name", "Befund", "Befund", False),
+        ("casenumber", "A 15702/2024", "Fall a15702 / 2024", True),
+        ("casenumber", "15703/2024", "Fall a15702 / 2024", False),
+    ],
+)
+def test_llm_metadata_candidate_matches_ocr_source(
+    key: str, value: str, source: str, expected: bool
+) -> None:
+    cleaner = _frame_cleaner_stub()
+    assert (
+        cleaner._llm_candidate_value_is_valid(  # pyright: ignore[reportPrivateUsage]
+            key, value, source
+        )
+        is expected
+    )
 
 
 def _report_reader_stub() -> ReportReader:
     rr = ReportReader.__new__(ReportReader)
+    rr._reset_run_state()  # pyright: ignore[reportPrivateUsage]
     rr.flags = ReportReaderFlags(
         endoscope_info_line="scope",
         cut_off_below=[],
@@ -375,3 +402,76 @@ def test_video_normalizes_legacy_aliases_before_signal_detection() -> None:
     result = cleaner._unified_metadata_extract("input")  # pyright: ignore[reportPrivateUsage]
     assert result["first_name"] == "Alice"
     assert result["dob"] == "1994-03-21"
+
+
+_LLM_CONNECTION_FAILURES: list[BaseException] = [
+    requests.ConnectionError("provider unreachable"),
+    requests.Timeout("provider timed out"),
+    ConnectionRefusedError("connection refused"),
+]
+
+
+@pytest.mark.parametrize("failure", _LLM_CONNECTION_FAILURES)
+def test_report_llm_connection_error_falls_back_to_nlp(
+    failure: BaseException,
+) -> None:
+    from lx_anonymizer.config import settings
+    from lx_anonymizer.report_contracts import ReportAnonymizationErrorCode
+
+    rr = _report_reader_stub()
+    rr.llm_available = True
+    llm_extractor = _ReportLlmExtractorStub()
+    llm_extractor.extract_metadata.side_effect = failure
+    rr.llm_extractor = cast(LLMExtractorProtocol, llm_extractor)
+    with (
+        patch.object(settings, "METADATA_MODEL_ORDER", ("llm", "spacy")),
+        patch.object(settings, "REPORT_LLM_MIN_TEXT_LENGTH", 1),
+        patch.object(
+            rr, "extract_report_meta", return_value={"first_name": "Anna"}
+        ) as local,
+    ):
+        meta = rr._extract_or_default_report_meta(  # pyright: ignore[reportPrivateUsage]
+            text="Patientin Anna Beispiel, geb. 01.02.1990",
+            pdf_path=None,
+            use_provider_llm=True,
+        )
+
+    llm_extractor.extract_metadata.assert_called_once()
+    local.assert_called_once()
+    assert meta["first_name"] == "Anna"
+    evidence = rr._state.extraction_evidence  # pyright: ignore[reportPrivateUsage]
+    assert evidence is not None
+    assert evidence.backend == "spacy_regex"
+    assert evidence.outcome == "fallback"
+    assert evidence.provider_attempted
+    assert (
+        evidence.provider_failure == ReportAnonymizationErrorCode.PROVIDER_UNAVAILABLE
+    )
+
+
+@pytest.mark.parametrize("failure", _LLM_CONNECTION_FAILURES)
+def test_video_llm_connection_error_keeps_nlp_metadata(
+    failure: BaseException,
+) -> None:
+    fc = _frame_cleaner_stub()
+    fc.use_llm = True
+    llm_extractor = Mock(spec=LLMMetadataExtractor)
+    llm_extractor.extract_metadata.side_effect = failure
+    fc.llm_extractor = cast(LLMMetadataExtractor, llm_extractor)
+    fc.frame_sampling_optimizer = Mock()
+    fc.enriched_extractor = Mock()
+    fc.frame_collection = [object()]  # pyright: ignore[reportAttributeAccessIssue]
+    with (
+        patch.object(fc, "_remaining_llm_budget", return_value=None),
+        patch.object(
+            fc,
+            "_select_llm_video_text_candidates",
+            return_value=["Patient Anna Beispiel 01.02.1990"],
+        ),
+    ):
+        enriched = fc._extract_enriched_metadata_batch()  # pyright: ignore[reportPrivateUsage]
+
+    llm_extractor.extract_metadata.assert_called_once()
+    # The provider failure contributes nothing; the per-frame spaCy/regex
+    # metadata accumulated by the caller is merged only with non-empty results.
+    assert enriched == {}

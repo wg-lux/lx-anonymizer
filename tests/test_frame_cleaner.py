@@ -1,4 +1,3 @@
-import subprocess
 import threading
 from fractions import Fraction
 from pathlib import Path
@@ -18,6 +17,7 @@ from lx_anonymizer.frame_cleaner import (
 from lx_anonymizer.ner.frame_metadata_extractor import FrameMetadataExtractor
 from lx_anonymizer.runtime_types import ImageArray as ImageArray
 from lx_anonymizer.sensitive_meta_interface import SensitiveMeta
+from tests.media_tool_fakes import patch_owned_encoder
 
 StreamItem = tuple[int, ImageArray, int]
 NestedRoi = dict[str, dict[str, int | None]]
@@ -45,14 +45,10 @@ def _frame_cleaner_unit_stub() -> FrameCleaner:
     frame_cleaner = FrameCleaner.__new__(FrameCleaner)
     frame_cleaner.frame_ocr = MagicMock()
     frame_cleaner.frame_metadata_extractor = FrameMetadataExtractor()
-    frame_cleaner.sensitive_meta = SensitiveMeta()
     frame_cleaner.sampling_profile = FrameCleanerSamplingProfile.from_quality_profile(
         "balanced"
     )
-    frame_cleaner.frame_collection = []
-    frame_cleaner.frame_observations = []
-    frame_cleaner.ocr_text_collection = []
-    frame_cleaner.frame_sticker_pixels = []
+    frame_cleaner._reset_run_state()  # pyright: ignore[reportPrivateUsage]
     return frame_cleaner
 
 
@@ -728,51 +724,37 @@ class TestFrameCleanerRefactored:
                 )
 
     def test_ffmpeg_streaming_command_construction(
-        self, frame_cleaner: FrameCleaner
+        self,
+        frame_cleaner: FrameCleaner,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
     ) -> None:
-        """
-        Test that the streaming remove function constructs valid FFmpeg commands.
-        Uses subprocess patching to avoid actual execution.
-        """
+        commands: list[list[str]] = []
+
+        def capture(argv: list[str]) -> None:
+            commands.append(argv)
+            Path(argv[-1]).write_bytes(b"candidate")
+
+        patch_owned_encoder(monkeypatch, capture)
         with (
-            patch("subprocess.run") as mock_run,
-            patch("subprocess.Popen") as mock_popen,
             patch(
-                "lx_anonymizer.video_processing.video_utils.detect_video_format"
-            ) as mock_fmt,
-            patch(
-                "lx_anonymizer.video_processing.video_utils.detect_video_frame_rate"
-            ) as mock_frame_rate,
+                "lx_anonymizer.video_processing.video_utils.detect_video_frame_rate",
+                return_value=30.0,
+            ),
             patch(
                 "lx_anonymizer.video_processing.video_utils.detect_video_time_base",
                 return_value=Fraction(1, 90_000),
             ),
-            patch.object(frame_cleaner, "_verify_video_output", return_value=True),
         ):
-            # Setup mocks
-            mock_fmt.return_value = {"can_stream_copy": True, "has_audio": True}
-            mock_frame_rate.return_value = 30.0
-            mock_run.return_value = subprocess.CompletedProcess(
-                args=[],
-                returncode=0,
-                stdout="",
-                stderr="",
+            assert frame_cleaner.remove_frames_from_video_streaming(
+                tmp_path / "in.mp4",
+                [10, 11, 12],
+                tmp_path / "out.mp4",
+                total_frames=1000,
+                use_named_pipe=True,
             )
-
-            original = Path("in.mp4")
-            output = Path("out.mp4")
-            remove_indices = [10, 11, 12]
-
-            # Execute
-            ok = frame_cleaner.remove_frames_from_video_streaming(
-                original, remove_indices, output, total_frames=1000, use_named_pipe=True
-            )
-
-            assert ok is True
-            # Direct single-process FFmpeg path should avoid the named-pipe Popen.
-            assert not mock_popen.called
-            assert mock_run.called
-            ffmpeg_args = mock_run.call_args[0][0]
+            assert len(commands) == 1
+            ffmpeg_args = commands[0]
 
             # Check for select filter construction
             # vf should contain: select='not(eq(n\,10)+eq(n\,11)+eq(n\,12))'

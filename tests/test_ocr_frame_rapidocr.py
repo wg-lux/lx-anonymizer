@@ -2,6 +2,8 @@
 import threading
 import time
 from dataclasses import dataclass
+from enum import StrEnum
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -276,6 +278,32 @@ def test_rapidocr_lazy_initialization_is_locked(
     assert results == [("Patient Mueller", 0.9)] * 4
 
 
+@pytest.fixture
+def rapidocr_params_api(monkeypatch: pytest.MonkeyPatch) -> None:
+    class ConfigValue(StrEnum):
+        ONNXRUNTIME = "onnxruntime"
+        EN = "en"
+        CH = "ch"
+        LATIN = "latin"
+        MOBILE = "mobile"
+        PPOCRV4 = "PP-OCRv4"
+
+    monkeypatch.setattr(ocr_mod, "rapidocr_available", True)
+    monkeypatch.setattr(
+        ocr_mod, "EngineType", SimpleNamespace(ONNXRUNTIME=ConfigValue.ONNXRUNTIME)
+    )
+    monkeypatch.setattr(ocr_mod, "LangDet", SimpleNamespace(EN=ConfigValue.EN))
+    monkeypatch.setattr(ocr_mod, "LangCls", SimpleNamespace(CH=ConfigValue.CH))
+    monkeypatch.setattr(ocr_mod, "LangRec", SimpleNamespace(LATIN=ConfigValue.LATIN))
+    monkeypatch.setattr(
+        ocr_mod, "ModelType", SimpleNamespace(MOBILE=ConfigValue.MOBILE)
+    )
+    monkeypatch.setattr(
+        ocr_mod, "OCRVersion", SimpleNamespace(PPOCRV4=ConfigValue.PPOCRV4)
+    )
+
+
+@pytest.mark.usefixtures("rapidocr_params_api")
 def test_rapidocr_init_params_request_cuda_when_provider_is_available(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -297,6 +325,7 @@ def test_rapidocr_init_params_request_cuda_when_provider_is_available(
     assert params["EngineConfig.onnxruntime.use_cuda"] is True
 
 
+@pytest.mark.usefixtures("rapidocr_params_api")
 def test_rapidocr_cuda_request_raises_without_cuda_provider(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -314,6 +343,7 @@ def test_rapidocr_cuda_request_raises_without_cuda_provider(
         FrameOCR._rapidocr_init_params()
 
 
+@pytest.mark.usefixtures("rapidocr_params_api")
 def test_rapidocr_init_params_use_latin_script_models(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

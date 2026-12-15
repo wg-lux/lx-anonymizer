@@ -7,8 +7,8 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Release version to write to pyproject.toml and package.nix"
-        required: true
+        description: "Release version to bump and publish. Leave blank to build without publishing."
+        required: false
         type: string
 
 permissions:
@@ -17,16 +17,22 @@ permissions:
 jobs:
   prepare-release:
     name: Bump versions and tag release
-    if: github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'workflow_dispatch' && inputs.version != ''
     runs-on: ubuntu-latest
     permissions:
       contents: write
+    outputs:
+      release-commit: ${{ steps.tag.outputs.commit }}
 
     steps:
       - name: Check out the repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
+
+      - name: Require a branch
+        if: github.ref_type != 'branch'
+        run: exit 1
 
       - name: Validate requested version
         env:
@@ -87,6 +93,7 @@ jobs:
           PY
 
       - name: Commit and push version bump
+        id: tag
         env:
           RELEASE_VERSION: ${{ inputs.version }}
         run: |
@@ -100,135 +107,32 @@ jobs:
           git add pyproject.toml package.nix
           git commit -m "chore(release): v${RELEASE_VERSION}"
           git tag -a "v${RELEASE_VERSION}" -m "Release v${RELEASE_VERSION}"
-          git push origin HEAD
-          git push origin "v${RELEASE_VERSION}"
+          git push --atomic origin HEAD "refs/tags/v${RELEASE_VERSION}"
+          echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
   build-wheels:
-    name: Build release wheels (${{ matrix.name }})
-    if: github.event_name == 'push'
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - name: linux-x86_64
-            os: ubuntu-latest
-            target: x86_64
-          - name: macos-x86_64
-            os: macos-15-intel
-            target: x86_64
-          - name: macos-arm64
-            os: macos-14
-            target: aarch64
-
-    steps:
-      - name: Check out the repository
-        uses: actions/checkout@v4
-
-      - name: Build wheels with maturin
-        uses: PyO3/maturin-action@v1
-        with:
-          target: ${{ matrix.target }}
-          manylinux: auto
-          command: build
-          args: --release --out dist --interpreter 3.12
-
-      - name: Audit wheel contents
-        run: python scripts/audit_distribution.py dist/*.whl
-
-      - name: Install uv
-        uses: astral-sh/setup-uv@v5
-        with:
-          enable-cache: true
-
-      - name: Smoke test built wheel
-        shell: bash
-        run: |
-          # Use uv to create a clean environment and install the local wheel
-          # --no-cache ensures we aren't testing an old version
-          uv venv smoke_env
-          source smoke_env/bin/activate
-          uv pip install dist/*.whl --no-cache
-          # Run outside the checkout package so this checks the installed wheel.
-          mkdir -p test_dir
-          cd test_dir
-          python - <<'PY'
-          import importlib
-          import sys
-          # 1. Try to import the native module directly (from pyproject.toml name)
-          try:
-              native_mod = importlib.import_module("lx_anonymizer._lx_anonymizer_native")
-              print("✅ Successfully imported _lx_anonymizer_native")
-          except ImportError as e:
-              print(f"❌ Failed to import native module: {e}")
-              sys.exit(1)
-
-          # 2. Try to import high-level package
-          try:
-              import lx_anonymizer
-              print(f"✅ Package version: {lx_anonymizer.__version__}")
-          except Exception as e:
-              print(f"❌ Package initialization failed: {e}")
-              sys.exit(1)
-          from lx_anonymizer.ner.spacy_extractor import SpacyModelManager
-          model = SpacyModelManager.get_model()
-          assert model.lang == "de" and model.has_pipe("ner")
-          assert any(entity.label_ == "PER" for entity in model("Angela Merkel lebt in Berlin.").ents)
-          PY
-
-      - name: Upload wheel artifacts
-        uses: actions/upload-artifact@v4
-        with:
-          name: wheels-${{ matrix.name }}
-          path: dist/*.whl
-          if-no-files-found: error
-
-  build-sdist:
-    name: Build release sdist
-    if: github.event_name == 'push'
-    runs-on: ubuntu-latest
-
-    steps:
-      - name: Check out the repository
-        uses: actions/checkout@v4
-
-      - name: Install uv
-        uses: astral-sh/setup-uv@v5
-        with:
-          enable-cache: true
-
-      - name: Install Python 3.12
-        run: uv python install 3.12
-
-      - name: Build sdist
-        run: |
-          uv build --sdist
-          uvx twine check dist/*
-          uv run python scripts/audit_distribution.py dist/*.tar.gz
-      - name: Upload sdist artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: sdist
-          path: dist/lx_anonymizer-*.tar.gz
-          if-no-files-found: error
+    needs: prepare-release
+    if: ${{ !cancelled() && (needs.prepare-release.result == 'success' || needs.prepare-release.result == 'skipped') }}
+    uses: ./.github/workflows/build-distributions.yml
+    with:
+      ref: ${{ needs.prepare-release.outputs.release-commit || github.sha }}
+      version: ${{ inputs.version || (github.event_name == 'push' && github.ref_name) || '' }}
 
   publish-pypi:
     name: Publish to PyPI
-    if: github.event_name == 'push'
-    runs-on: ubuntu-latest
-    needs:
-      - build-wheels
-      - build-sdist
+    if: ${{ !cancelled() && needs.build-wheels.result == 'success' && (github.event_name == 'push' || needs.prepare-release.result == 'success') }}
+    runs-on: ubuntu-24.04
+    needs: [prepare-release, build-wheels]
+    environment: pypi
     permissions:
       id-token: write
 
     steps:
-      - name: Download distribution artifacts
-        uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
-          path: dist
-          pattern: "*"
+          path: dist/
+          pattern: dist-*
           merge-multiple: true
-
-      - name: Publish to PyPI
-        uses: pypa/gh-action-pypi-publish@release/v1
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+        with:
+          verify-metadata: false # The build job runs Twine 6 metadata checks.

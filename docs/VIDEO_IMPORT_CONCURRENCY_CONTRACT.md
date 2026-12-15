@@ -136,23 +136,16 @@ Finalization, video encoding and HLS have their own caller-owned budgets.
 
 ## Current Concurrency Limitation
 
-`FrameCleaner` contains mutable per-video state:
+`FrameCleaner` creates a fresh native `FrameCleanerRunState` for each video.
+It owns frame collections, observations, language-model counters and text
+deduplication, sensitive metadata, frame counts, and analysis caches. Existing
+NumPy buffers and Python metadata models are held by reference. Frame caches
+are released after the invocation, including on failure.
 
-- `frame_collection`;
-- `frame_observations`;
-- `ocr_text_collection`;
-- language-model call counts and seen text;
-- `SensitiveMeta`;
-- `current_video_total_frames`.
-
-Calling one instance concurrently for multiple videos is prohibited. Until
-this state is moved into a typed invocation object, callers must construct one
-`FrameCleaner` per attempt. Tests must treat accidental instance sharing as a
-contract violation rather than relying on `_reset_run_state`.
-
-Model initialization may eventually be separated from run state. A shared
-model cache is allowed only when its thread and process safety is explicit,
-tested, and independent of mutable patient or video data.
+Callers must construct one `FrameCleaner` per attempt. Its model components
+and execution hooks remain bound to the instance, and the cleaner rejects
+concurrent use. Any future shared model cache requires explicit thread and
+process safety tests and independence from mutable patient or video data.
 
 ## Required Invocation Shape
 

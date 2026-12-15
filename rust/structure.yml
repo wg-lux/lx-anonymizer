@@ -2,30 +2,76 @@ version: 1
 tier: package
 path: rust
 parent: ../structure.yml
-summary: PyO3 native library for bounded OCR normalization, ranking and compute acceleration. Cargo configuration
-  lives at repository root.
+summary: PyO3 native library and pure-Rust domain crates for OCR text quality, box geometry and compute
+  acceleration. The root Cargo.toml and pyproject.toml define the single Maturin build.
 responsibilities:
 - Python extension implementation
+- Typed native error taxonomy, capability contracts and generated .pyi stubs
 boundaries:
 - Do not add durable persistence, publication, leases or retry authority; endoreg-db owns them.
+- Domain crates under crates/ have no PyO3 dependency; only bind_*.rs adapts them to Python.
+- Production code must not panic (workspace clippy deny gate); failures are typed NativeError values.
 entrypoints:
 - name: Native module
   file: lx-anonymizer-native/src/lib.rs
-  purpose: Python extension implementation
+  purpose: Python extension module registration
+- name: Binding guide
+  file: README.md
+  purpose: How to add a pyfunction or pyclass, map errors, declare stubs and capabilities
+- name: Geometry bindings
+  file: lx-anonymizer-native/src/bind_geometry.rs
+  purpose: OCR text quality, box geometry, ROI expansion, colour sampling and fuzzy matching bindings
+- name: Stub generator
+  file: lx-anonymizer-native/src/bin/stub_gen.rs
+  purpose: Regenerates lx_anonymizer/_lx_anonymizer_native.pyi with the stub-gen Cargo feature
+files:
+- path: lx-anonymizer-native/src/errors.rs
+  purpose: ErrorKind, NativeError, NativeResult, IntoPyResult and the Native*Error Python classes
+- path: lx-anonymizer-native/src/capabilities.rs
+  purpose: NativeCapability aggregation, native_capabilities, native_capability_contracts, ABI version
+- path: lx-anonymizer-native/src/payload.rs
+  purpose: Validated Python references for native per-invocation state
+- path: lx-anonymizer-native/src/stubs.rs
+  purpose: Stub info gatherer and native_stub! for numpy or otherwise weakly typed signatures
+- path: crates/lx-geometry
+  purpose: Pure-Rust OCR text quality, box geometry, ROI expansion, colour sampling and fuzzy matching
+- path: crates/lx-imaging
+  purpose: Pure-Rust masking, blur, cropping and frame screening on pixel buffers
+- path: crates/lx-video
+  purpose: Pure-Rust FFmpeg/FFprobe process ownership, filters and analysis budget
+- path: crates/lx-dicom-text
+  purpose: Pure-Rust DICOM de-identification and text redaction
+- path: lx-anonymizer-native/src/bind_imaging.rs
+  purpose: Imaging bindings
+- path: lx-anonymizer-native/src/bind_video.rs
+  purpose: FFmpeg planning and process ownership bindings
+- path: lx-anonymizer-native/src/bind_frame_state.rs
+  purpose: Typed FrameCleaner run state
+- path: lx-anonymizer-native/src/bind_sensitive_meta.rs
+  purpose: Fill-only merging of validated sensitive metadata
+- path: lx-anonymizer-native/src/bind_report.rs
+  purpose: Typed ReportReader run state
+- path: lx-anonymizer-native/src/bind_dicom_text.rs
+  purpose: DICOM and text redaction bindings
 dependencies:
   internal: []
   external:
   - PyO3
+  - nix
   - numpy
-  - Rayon
+  - pyo3-stub-gen
   - regex
   - strsim
+  - unicode-normalization
+  - thiserror
 submodules: []
 contracts:
 - name: VIDEO_IMPORT_CONCURRENCY_CONTRACT
   doc: ../docs/VIDEO_IMPORT_CONCURRENCY_CONTRACT.md
+- name: RUST_PORT_PLAN
+  doc: ../docs/RUST_PORT_PLAN.md
 - name: Cargo
   doc: ../Cargo.toml
 tests:
   directory: ../tests
-  command: uv run pytest -q tests/test_ocr_text_native.py
+  command: cargo test --workspace && uv run pytest -q tests/test_ocr_text_native.py tests/test_native_box_operations.py

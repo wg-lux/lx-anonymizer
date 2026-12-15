@@ -247,7 +247,7 @@ def test_screened_analysis_ocrs_informative_frames_and_covers_every_frame(
     assert cleaner.frame_observations[_OVERLAY_FRAME].ocr_text == "Anna Muster"
     assert cleaner.frame_observations[_STICKER_FRAME].ocr_text == "Anna Muster"
     assert cleaner.frame_observations[_OVERLAY_FRAME + 1].ocr_text == ""
-    coverage = cleaner._metadata_analysis
+    coverage = cleaner._state.metadata_analysis
     assert coverage is not None
     assert coverage.mode == "colour_screened"
     assert coverage.complete
@@ -259,7 +259,7 @@ def test_screened_analysis_ocrs_informative_frames_and_covers_every_frame(
     assert decisions["reused"] == _FRAME_COUNT - len(ocr_frames)
     assert decisions["sticker"] == 1
     assert decisions["outside_body"] == 1
-    assert cleaner._screen_reference is None
+    assert cleaner._state.screen_reference is None
 
 
 def test_screened_analysis_without_roi_ocrs_every_changed_frame(
@@ -282,7 +282,7 @@ def test_screened_analysis_without_roi_ocrs_every_changed_frame(
 
     assert recognize.call_count == _FRAME_COUNT
     assert '"event": "frame_analysis.ocr_screening_disabled"' in caplog.text
-    coverage = cleaner._metadata_analysis
+    coverage = cleaner._state.metadata_analysis
     assert coverage is not None and coverage.mode == "exhaustive"
     assert (
         cast(dict[str, object], metadata["frame_analysis"])["profile"] == "exhaustive"

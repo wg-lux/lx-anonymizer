@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import hashlib
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from threading import Barrier, Lock
 from types import MethodType, TracebackType
 from typing import Protocol, Self, cast
 from unittest.mock import patch
@@ -14,12 +16,15 @@ from lx_dtypes.models.contracts.report_anonymization import (
 )
 from lx_dtypes.models.meta.ReportMeta import ReportProcessRequest, ReportProcessResult
 
+from lx_anonymizer._native import native
 from lx_anonymizer.anonymization.anonymizer import Anonymizer
 from lx_anonymizer.report_contracts import (
     AnonymizationArtifactError,
     ArtifactAlreadyExistsError,
     OperationDeadlineExceededError,
     ReportAnonymizationRequest,
+    ReportArtifactValidation,
+    ReportContractError,
     ReportExtractionEvidence,
     SourceIdentityMismatchError,
 )
@@ -61,15 +66,22 @@ def _request(
     )
 
 
-def _reader_with_fake_pipeline() -> ReportReader:
+def _reader_stub() -> ReportReader:
     reader = object.__new__(ReportReader)
+    reader._report_run_lock = Lock()  # pyright: ignore[reportPrivateUsage]
+    reader._reset_run_state()  # pyright: ignore[reportPrivateUsage]
+    return reader
+
+
+def _reader_with_fake_pipeline() -> ReportReader:
+    reader = _reader_stub()
     reader.llm_available = False
 
     def fake_process(
         self: ReportReader,
         request: ReportProcessRequest,
     ) -> ReportProcessResult:
-        self._extraction_evidence = ReportExtractionEvidence(  # pyright: ignore[reportPrivateUsage]
+        self._state.extraction_evidence = ReportExtractionEvidence(  # pyright: ignore[reportPrivateUsage]
             outcome="fallback",
             backend="spacy_regex",
             finding_count=1,
@@ -92,11 +104,118 @@ def _reader_with_fake_pipeline() -> ReportReader:
             anonymized_pdf_path=output_path,
         )
 
-    reader._process_report_request = MethodType(  # pyright: ignore[reportPrivateUsage]
+    reader._process_request_with_state = MethodType(  # pyright: ignore[reportPrivateUsage]
         fake_process,
         reader,
     )
     return reader
+
+
+def _isolated_request(tmp_path: Path, label: str) -> ReportAnonymizationRequest:
+    output = tmp_path / label
+    output.mkdir()
+    source = tmp_path / f"{label}.pdf"
+    source.write_bytes(f"%PDF-1.4\n{label}\n%%EOF\n".encode())
+    return _request(source=source, output_directory=output)
+
+
+@pytest.mark.parametrize("fail_first", [False, True])
+def test_report_reuse_replaces_native_state_and_rejects_reentry(
+    tmp_path: Path, fail_first: bool
+) -> None:
+    first = _isolated_request(tmp_path, "first")
+    second = _isolated_request(tmp_path, "second")
+    reader = _reader_with_fake_pipeline()
+    run = reader._process_request_with_state  # pyright: ignore[reportPrivateUsage]
+
+    def first_run(request: ReportProcessRequest) -> ReportProcessResult:
+        reader.sensitive_meta.safe_update({"first_name": "Prior"})
+        with pytest.raises(ReportContractError, match="already processing"):
+            reader.process_report(second)
+        result = run(request)
+        if fail_first:
+            raise AnonymizationArtifactError("injected first-run failure")
+        return result
+
+    with patch.object(reader, "_process_request_with_state", side_effect=first_run):
+        if fail_first:
+            with pytest.raises(AnonymizationArtifactError):
+                reader.process_report(first)
+            assert not list(first.output_directory.iterdir())
+        else:
+            assert reader.process_report(first).artifact_path.is_file()
+
+    previous = reader._state  # pyright: ignore[reportPrivateUsage]
+    assert reader.sensitive_meta.first_name == "Prior"
+    assert previous.extraction_evidence is not None
+
+    def second_run(request: ReportProcessRequest) -> ReportProcessResult:
+        assert reader._state is not previous  # pyright: ignore[reportPrivateUsage]
+        assert reader.sensitive_meta.first_name != "Prior"
+        assert reader._state.extraction_evidence is None  # pyright: ignore[reportPrivateUsage]
+        return run(request)
+
+    with patch.object(reader, "_process_request_with_state", side_effect=second_run):
+        result = reader.process_report(second)
+
+    assert result.extracted_metadata.first_name == "ANON"
+    assert result.artifact_path.parent == second.output_directory
+
+
+def test_parallel_readers_isolate_report_state(tmp_path: Path) -> None:
+    requests = [_isolated_request(tmp_path, f"Report{index}") for index in range(8)]
+    all_in_extraction = Barrier(len(requests), timeout=10)
+    pdf_lock = Lock()
+
+    def process(request: ReportAnonymizationRequest) -> tuple[str, str | None]:
+        reader = _reader_with_fake_pipeline()
+        run = reader._process_request_with_state  # pyright: ignore[reportPrivateUsage]
+        validate = reader._validate_report_pdf_artifact  # pyright: ignore[reportPrivateUsage]
+        label = request.source_path.stem
+
+        def run_in_parallel(
+            process_request: ReportProcessRequest,
+        ) -> ReportProcessResult:
+            reader.sensitive_meta.safe_update({"first_name": label})
+            all_in_extraction.wait()
+            # Serialize the fixture's PDF library calls while native state overlaps.
+            with pdf_lock:
+                return run(process_request)
+
+        def validate_pdf(path: Path) -> ReportArtifactValidation:
+            with pdf_lock:
+                return validate(path)
+
+        with (
+            patch.object(
+                reader, "_process_request_with_state", side_effect=run_in_parallel
+            ),
+            patch.object(
+                reader, "_validate_report_pdf_artifact", side_effect=validate_pdf
+            ),
+        ):
+            result = reader.process_report(request)
+        assert result.artifact_path.parent == request.output_directory
+        return label, reader.sensitive_meta.first_name
+
+    with ThreadPoolExecutor(max_workers=len(requests)) as pool:
+        for expected, observed in pool.map(process, requests):
+            assert observed == expected
+
+
+def test_native_report_state_retains_existing_validated_models() -> None:
+    metadata = SensitiveMeta(first_name="Synthetic")
+    evidence = ReportExtractionEvidence(
+        outcome="fallback",
+        backend="spacy_regex",
+        finding_count=1,
+        provider_attempted=False,
+    )
+    state = native.create_report_reader_run_state(metadata)
+    assert state.sensitive_meta is metadata
+    assert state.extraction_evidence is None
+    state.extraction_evidence = evidence
+    assert state.extraction_evidence is evidence
 
 
 def test_process_report_is_the_canonical_processing_method() -> None:
@@ -114,7 +233,7 @@ def test_report_ocr_failure_suppresses_cause_and_cleans_only_owned_output(
     unrelated = output_directory / "unrelated.pdf"
     unrelated.write_bytes(b"preserve")
     request = _request(source=source, output_directory=output_directory)
-    reader = object.__new__(ReportReader)
+    reader = _reader_stub()
     reader.llm_available = False
     reader.anonymizer = object.__new__(Anonymizer)
     failure = FileNotFoundError(
@@ -130,7 +249,7 @@ def test_report_ocr_failure_suppresses_cause_and_cleans_only_owned_output(
         self._maybe_create_anonymized_pdf(request=process_request, report_meta={})  # pyright: ignore[reportPrivateUsage]
         raise AssertionError("OCR configuration failure must propagate")
 
-    reader._process_report_request = MethodType(process, reader)  # pyright: ignore[reportPrivateUsage]
+    reader._process_request_with_state = MethodType(process, reader)  # pyright: ignore[reportPrivateUsage]
     with (
         patch(
             "lx_anonymizer.anonymization.anonymizer.get_tessdata_path",
@@ -158,7 +277,7 @@ def test_process_report_returns_collected_best_prediction(
     output_directory = tmp_path / "attempt"
     output_directory.mkdir()
     request = _request(source=source, output_directory=output_directory)
-    reader = object.__new__(ReportReader)
+    reader = _reader_stub()
     reader.llm_available = False
     reader.patient_pseudonym_resolver = None
     reader.sensitive_meta = SensitiveMeta(first_name="Previous patient")
@@ -305,7 +424,7 @@ def test_process_report_rejects_structurally_invalid_pdf(tmp_path: Path) -> None
     source.write_bytes(b"%PDF-1.4\nsource\n%%EOF\n")
     output_directory.mkdir()
     request = _request(source=source, output_directory=output_directory)
-    reader = object.__new__(ReportReader)
+    reader = _reader_stub()
     reader.llm_available = False
 
     def fake_process(
@@ -322,7 +441,7 @@ def test_process_report_rejects_structurally_invalid_pdf(tmp_path: Path) -> None
             anonymized_pdf_path=output_path,
         )
 
-    reader._process_report_request = MethodType(  # pyright: ignore[reportPrivateUsage]
+    reader._process_request_with_state = MethodType(  # pyright: ignore[reportPrivateUsage]
         fake_process,
         reader,
     )
@@ -339,7 +458,7 @@ def test_extraction_evidence_distinguishes_provider_empty_and_findings(
 ) -> None:
     from lx_anonymizer.config import settings
 
-    reader = object.__new__(ReportReader)
+    reader = _reader_stub()
     reader.sensitive_meta = SensitiveMeta()
     reader.llm_available = True
     with (
@@ -357,7 +476,7 @@ def test_extraction_evidence_distinguishes_provider_empty_and_findings(
             pdf_path=None,
             use_provider_llm=True,
         )
-    evidence = reader._extraction_evidence  # pyright: ignore[reportPrivateUsage]
+    evidence = reader._state.extraction_evidence  # pyright: ignore[reportPrivateUsage]
     assert evidence is not None
     assert evidence.outcome == (
         "findings" if provider_result.first_name == "Anna" else "empty"
@@ -377,7 +496,7 @@ def test_provider_failure_requires_actual_validated_fallback(
         ReportAnonymizationErrorCode,
     )
 
-    reader = object.__new__(ReportReader)
+    reader = _reader_stub()
     reader.sensitive_meta = SensitiveMeta()
     with (
         patch.object(settings, "METADATA_MODEL_ORDER", ["llm", "spacy"]),
@@ -394,7 +513,7 @@ def test_provider_failure_requires_actual_validated_fallback(
             pdf_path=None,
             use_provider_llm=True,
         )
-    evidence = reader._extraction_evidence  # pyright: ignore[reportPrivateUsage]
+    evidence = reader._state.extraction_evidence  # pyright: ignore[reportPrivateUsage]
     assert evidence is not None
     assert evidence.outcome == "fallback"
     assert evidence.finding_count == (1 if local_result else 0)
@@ -409,7 +528,7 @@ def test_provider_failure_without_fallback_raises() -> None:
     from lx_anonymizer.config import settings
     from lx_anonymizer.report_contracts import ProviderUnavailableError
 
-    reader = object.__new__(ReportReader)
+    reader = _reader_stub()
     reader.sensitive_meta = SensitiveMeta()
     with (
         patch.object(settings, "METADATA_MODEL_ORDER", ["llm"]),
@@ -432,7 +551,7 @@ def test_provider_no_response_is_failure_not_empty() -> None:
     from unittest.mock import Mock
     from lx_anonymizer.report_contracts import ProviderUnavailableError
 
-    reader = object.__new__(ReportReader)
+    reader = _reader_stub()
     reader.sensitive_meta = SensitiveMeta()
     reader.llm_available = True
     reader.llm_extractor = Mock(extract_metadata=Mock(return_value=None))
@@ -448,7 +567,7 @@ def test_failed_ocr_never_becomes_empty_extraction_success(
     source.write_bytes(b"%PDF-1.4\nsource\n%%EOF\n")
     output = tmp_path / "attempt"
     output.mkdir()
-    reader = object.__new__(ReportReader)
+    reader = _reader_stub()
     with (
         patch.object(reader, "_load_report_text", return_value=text),
         patch.object(reader, "_apply_ocr_fallback_if_needed", return_value=text),
@@ -471,7 +590,7 @@ def test_public_report_failure_traceback_contains_no_external_payload(
     source.write_bytes(b"%PDF-1.4\nsource\n%%EOF\n")
     output = tmp_path / "attempt"
     output.mkdir()
-    reader = object.__new__(ReportReader)
+    reader = _reader_stub()
     sentinel = "PATIENT-PRIVATE-PROVIDER-PAYLOAD"
     try:
         raise RuntimeError(sentinel)
@@ -494,7 +613,7 @@ def test_provider_wrapper_returns_only_current_observation(
 ) -> None:
     from unittest.mock import Mock
 
-    reader = object.__new__(ReportReader)
+    reader = _reader_stub()
     reader.sensitive_meta = SensitiveMeta(first_name="Prior", last_name="Observation")
     reader.llm_available = True
     reader.llm_extractor = Mock(extract_metadata=Mock(return_value=provider_result))
@@ -516,7 +635,7 @@ def test_model_cleanup_traceback_contains_no_external_payload(tmp_path: Path) ->
     source.write_bytes(b"%PDF-1.4\nsource\n%%EOF\n")
     output = tmp_path / "attempt"
     output.mkdir()
-    reader = object.__new__(ReportReader)
+    reader = _reader_stub()
     extractor = object.__new__(LLMMetadataExtractor)
     sentinel = "PRIVATE-MODEL-CLEANUP-PAYLOAD"
     extractor.model_chain = cast(
@@ -540,7 +659,7 @@ def test_empty_provider_preserves_configured_local_extraction(
 ) -> None:
     from lx_anonymizer.config import settings
 
-    reader = object.__new__(ReportReader)
+    reader = _reader_stub()
     reader.sensitive_meta = SensitiveMeta()
     with (
         patch.object(settings, "METADATA_MODEL_ORDER", ["llm", "spacy"]),
@@ -559,7 +678,7 @@ def test_empty_provider_preserves_configured_local_extraction(
         )
     provider.assert_called_once()
     local.assert_called_once()
-    evidence = reader._extraction_evidence  # pyright: ignore[reportPrivateUsage]
+    evidence = reader._state.extraction_evidence  # pyright: ignore[reportPrivateUsage]
     assert evidence is not None
     assert evidence.outcome == "fallback"
     assert evidence.backend == "spacy_regex"

@@ -5,6 +5,7 @@ from pathlib import Path
 
 import pytest
 
+from lx_anonymizer._native import native
 from lx_anonymizer.video_processing import video_utils
 from lx_anonymizer.video_processing.ffmpeg_filters import (
     build_frame_drop_filters,
@@ -135,10 +136,10 @@ def test_frame_removal_keeps_recorded_timestamps_and_gap(tmp_path: Path) -> None
 def test_detect_video_time_base_reads_stream_time_base(
     monkeypatch: pytest.MonkeyPatch, probe_output: str, expected: Fraction
 ) -> None:
-    def fake_run(cmd: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
-        return subprocess.CompletedProcess(cmd, 0, stdout=probe_output, stderr="")
+    def fake_run(_cmd: list[str], _timeout: float) -> bytes:
+        return probe_output.encode()
 
-    monkeypatch.setattr(video_utils.subprocess, "run", fake_run)
+    monkeypatch.setattr(video_utils, "run_media_command", fake_run)
 
     assert video_utils.detect_video_time_base(Path("in.mp4")) == expected
     assert video_utils.timestamp_preserving_output_args(Path("in.mp4"))[-1] == str(
@@ -153,10 +154,10 @@ def test_detect_video_time_base_reads_stream_time_base(
 def test_detect_video_time_base_fails_without_guessing(
     monkeypatch: pytest.MonkeyPatch, probe_output: str, message: str
 ) -> None:
-    def fake_run(cmd: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
-        return subprocess.CompletedProcess(cmd, 0, stdout=probe_output, stderr="")
+    def fake_run(_cmd: list[str], _timeout: float) -> bytes:
+        return probe_output.encode()
 
-    monkeypatch.setattr(video_utils.subprocess, "run", fake_run)
+    monkeypatch.setattr(video_utils, "run_media_command", fake_run)
 
     with pytest.raises(ValueError, match=message):
         video_utils.detect_video_time_base(Path("in.mp4"))
@@ -166,10 +167,10 @@ def test_detect_video_time_base_fails_without_guessing(
 def test_unusable_time_base_keeps_removal_working_without_pinned_timescale(
     monkeypatch: pytest.MonkeyPatch, probe_output: str
 ) -> None:
-    def fake_run(cmd: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
-        return subprocess.CompletedProcess(cmd, 0, stdout=probe_output, stderr="")
+    def fake_run(_cmd: list[str], _timeout: float) -> bytes:
+        return probe_output.encode()
 
-    monkeypatch.setattr(video_utils.subprocess, "run", fake_run)
+    monkeypatch.setattr(video_utils, "run_media_command", fake_run)
 
     assert video_utils.timestamp_preserving_output_args(Path("in.mp4")) == [
         "-fps_mode",
@@ -182,12 +183,10 @@ def test_unusable_time_base_keeps_removal_working_without_pinned_timescale(
 def test_failed_time_base_probe_keeps_removal_working(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    def failing_run(
-        cmd: list[str], **_kwargs: object
-    ) -> subprocess.CompletedProcess[str]:
-        raise subprocess.CalledProcessError(1, cmd)
+    def failing_run(_cmd: list[str], _timeout: float) -> bytes:
+        raise native.NativeProcessError("probe failed")
 
-    monkeypatch.setattr(video_utils.subprocess, "run", failing_run)
+    monkeypatch.setattr(video_utils, "run_media_command", failing_run)
 
     assert "-video_track_timescale" not in video_utils.timestamp_preserving_output_args(
         Path("in.mp4")

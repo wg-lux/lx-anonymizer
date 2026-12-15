@@ -2,6 +2,7 @@ import logging
 
 import pytest
 
+from lx_anonymizer._native import native
 from lx_anonymizer.ner.frame_metadata_extractor import FrameMetadataExtractor
 
 
@@ -117,14 +118,20 @@ def test_invalid_observation_does_not_partially_update_metadata(
     extractor = FrameMetadataExtractor()
     before = extractor.meta.model_dump()
 
-    def names(_: str) -> tuple[str, None]:
-        return "PRIVATE_TEST_NAME", None
+    def invalid_observation(_: str) -> object:
+        return (
+            "PRIVATE_TEST_NAME",
+            None,
+            None,
+            None,
+            None,
+            "invalid_PRIVATE_TIME",
+            None,
+            None,
+            None,
+        )
 
-    def invalid_time(_: str) -> str:
-        return "invalid_PRIVATE_TIME"
-
-    monkeypatch.setattr(extractor, "_extract_patient_names", names)
-    monkeypatch.setattr(extractor, "_extract_examination_time", invalid_time)
+    monkeypatch.setattr(native, "extract_frame_metadata", invalid_observation)
     with pytest.raises(SensitiveMetaResolutionError) as error:
         extractor.extract_metadata_from_frame_text("nonempty observation")
     assert extractor.meta.model_dump() == before
@@ -136,10 +143,10 @@ def test_invalid_observation_does_not_partially_update_metadata(
 def test_unexpected_extractor_error_propagates(monkeypatch: pytest.MonkeyPatch) -> None:
     extractor = FrameMetadataExtractor()
 
-    def broken(_: str) -> tuple[str, str]:
+    def broken(_: str) -> None:
         raise RuntimeError("unexpected extractor failure")
 
-    monkeypatch.setattr(extractor, "_extract_patient_names", broken)
+    monkeypatch.setattr(native, "extract_frame_metadata", broken)
     with pytest.raises(RuntimeError, match="unexpected extractor failure"):
         extractor.extract_metadata_from_frame_text("nonempty")
 
@@ -162,10 +169,12 @@ def test_gender_tokens_use_shared_schema(text: str, gender: str) -> None:
     )
 
 
-def test_regex_configuration_error_is_not_suppressed() -> None:
-    import re
+def test_native_pattern_error_is_not_suppressed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def bad_pattern(_: str) -> None:
+        raise native.NativeInvariantError("invalid native pattern")
 
-    extractor = FrameMetadataExtractor()
-    extractor.patient_patterns = ["("]
-    with pytest.raises(re.error):
-        extractor.extract_metadata_from_frame_text("nonempty")
+    monkeypatch.setattr(native, "extract_frame_metadata", bad_pattern)
+    with pytest.raises(native.NativeInvariantError, match="invalid native pattern"):
+        FrameMetadataExtractor().extract_metadata_from_frame_text("nonempty")

@@ -88,6 +88,7 @@ def test_report_paper_metrics_preserve_redaction_and_detector_counts() -> None:
 
 def test_report_reader_final_output_includes_report_and_paper_metrics() -> None:
     reader = ReportReader.__new__(ReportReader)
+    reader._reset_run_state()  # pyright: ignore[reportPrivateUsage]
     reader.sensitive_meta = SensitiveMeta(first_name="Max", last_name="Mustermann")
 
     payload = reader._build_final_report_output_meta(  # pyright: ignore[reportPrivateUsage]

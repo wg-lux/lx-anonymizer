@@ -3,7 +3,6 @@ import os
 import re
 import subprocess
 import sys
-from datetime import datetime
 from typing import (
     Any,
     Final,
@@ -19,14 +18,12 @@ from spacy.language import Language
 from spacy.matcher import Matcher
 from spacy.tokens import Span, Token
 
+from lx_anonymizer._native import native
 from lx_anonymizer.config import settings
 from lx_anonymizer.ner.bundled_spacy import load_bundled_german_model
 from lx_anonymizer.ner.determine_gender import determine_gender
 from lx_anonymizer.regex_patterns import (
-    DATE_8_DIGIT_RE,
     DATE_TEXT_RE,
-    MULTISPACE_RE,
-    REPORT_ENTRY_DATE_RE,
 )
 from lx_anonymizer.sensitive_meta_interface import SensitiveMeta
 from lx_anonymizer.setup.custom_logger import get_logger
@@ -290,44 +287,11 @@ class SpacyModelManager:
         )
 
 
-def _clean_date(date_str: str) -> Optional[str]:
-    """
-    Normalizes date strings to YYYY-MM-DD.
-    Handles: dd.mm.yyyy, dd mm yyyy, ddmmyyyy (8 digits).
-    """
-    if not date_str:
-        return None
-
-    date_str = date_str.strip()
-    # Normalize separators
-    normalized = MULTISPACE_RE.sub(".", date_str)
-
-    # 1. Try 8-digit format (DDMMYYYY) explicitly first
-    if DATE_8_DIGIT_RE.fullmatch(date_str):
-        try:
-            return datetime.strptime(date_str, "%d%m%Y").strftime("%Y-%m-%d")
-        except ValueError:
-            pass  # Continue to other formats
-
-    # 2. Try standard formats
-    formats = ["%d.%m.%Y", "%d.%m.%y"]
-
-    for fmt in formats:
-        try:
-            dt = datetime.strptime(normalized, fmt)
-
-            # Handle 2-digit year pivot
-            if dt.year < 100:
-                dt = dt.replace(
-                    year=dt.year + 1900 if dt.year >= 69 else dt.year + 2000
-                )
-
-            return dt.strftime("%Y-%m-%d")
-        except ValueError:
-            continue
-
-    logger.debug("Date parsing failed")
-    return None
+def _clean_date(date_str: str) -> str | None:
+    parsed = native.clean_date_value(date_str)
+    if parsed is None:
+        logger.debug("Date parsing failed")
+    return parsed
 
 
 def clean_date_value(date_str: str) -> Optional[str]:
@@ -699,23 +663,9 @@ class ExaminationDataExtractor(BaseExtractor):
     def _extract_format_1(
         self, line: str, remove_examiner_titles: bool = True
     ) -> Optional[ExaminationInfo]:
-        # Format: Unters.: LastName, FirstName U-datum: DD.MM.YYYY HH:MM
-        pattern = r"Unters\.:\s*([\w\s\.]+),\s*([\w\s]+)\s*U-datum:\s*(\d{2}\.\d{2}\.\d{4})\s*(\d{2}:\d{2})"
-        match = re.search(pattern, line)
-
-        if match:
-            last_name, first_name = match.group(1).strip(), match.group(2).strip()
-            if remove_examiner_titles:
-                last_name = self._remove_title_words(last_name)
-                first_name = self._remove_title_words(first_name)
-            # Parse date
-            try:
-                date_obj = datetime.strptime(match.group(3), "%d.%m.%Y")
-                ex_date = date_obj.strftime("%Y-%m-%d")
-            except ValueError:
-                ex_date = None
-
-            ex_time = match.group(4)
+        parsed = native.parse_examination_format_1(line, remove_examiner_titles)
+        if parsed is not None:
+            last_name, first_name, ex_date, ex_time = parsed
 
             self.safe_update_meta(
                 {
@@ -760,9 +710,8 @@ class ExaminationDataExtractor(BaseExtractor):
         )
 
     def _extract_format_2(self, line: str) -> Optional[ExaminationInfo]:
-        match = REPORT_ENTRY_DATE_RE.search(line)
-        if match:
-            ex_date = _clean_date(match.group(1))
+        matched, ex_date = native.parse_report_entry_date(line)
+        if matched:
             self.safe_update_meta({"examination_date": ex_date, "examination_time": ""})
             return ExaminationInfo(
                 examiner_last_name="",
@@ -775,5 +724,4 @@ class ExaminationDataExtractor(BaseExtractor):
 
     @staticmethod
     def _remove_title_words(name: str) -> str:
-        parts = [part for part in name.split() if part.casefold() not in TITLE_WORDS]
-        return " ".join(parts).strip()
+        return native.remove_title_words(name)

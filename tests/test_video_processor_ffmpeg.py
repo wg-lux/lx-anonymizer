@@ -9,6 +9,7 @@ import pytest
 from lx_anonymizer.video_processing import video_processor as processor_module
 from lx_anonymizer.video_processing.video_encoder import VideoEncoder
 from lx_anonymizer.video_processing.video_processor import VideoProcessor
+from tests.media_tool_fakes import patch_owned_encoder
 
 
 class StubVideoEncoder:
@@ -49,7 +50,7 @@ def test_mask_video_uses_configured_video_encoder(
         Path(cmd[-1]).write_bytes(b"output")
         return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
 
-    monkeypatch.setattr(processor_module.subprocess, "run", fake_run)
+    patch_owned_encoder(monkeypatch, fake_run)
 
     ok = processor.mask_video(
         input_video,
@@ -83,7 +84,7 @@ def test_extract_frames_uses_fast_png_settings(
         (output_dir / "frame_0001.png").write_bytes(b"png")
         return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
 
-    monkeypatch.setattr(processor_module.subprocess, "run", fake_run)
+    monkeypatch.setattr(processor_module, "run_media_command", fake_run)
 
     frames = processor.extract_frames(tmp_path / "input.mp4", output_dir, fps=2)
 
@@ -120,11 +121,6 @@ def test_remove_frames_streaming_uses_single_process_and_removes_audio(
         Path(cmd[-1]).write_bytes(b"output")
         return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
 
-    def fail_popen(*args: object, **kwargs: object) -> None:
-        _ = args
-        _ = kwargs
-        raise AssertionError("remove_frames_streaming should not start a pipe process")
-
     monkeypatch.setattr(
         processor_module.video_utils, "detect_video_frame_rate", fake_frame_rate
     )
@@ -139,8 +135,7 @@ def test_remove_frames_streaming_uses_single_process_and_removes_audio(
     monkeypatch.setattr(
         processor_module.video_utils, "detect_video_time_base", fake_time_base
     )
-    monkeypatch.setattr(processor_module.subprocess, "run", fake_run)
-    monkeypatch.setattr(processor_module.subprocess, "Popen", fail_popen)
+    patch_owned_encoder(monkeypatch, fake_run)
 
     ok = processor.remove_frames_streaming(
         tmp_path / "input.mp4",

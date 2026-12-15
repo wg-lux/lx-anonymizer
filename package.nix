@@ -16,7 +16,7 @@
 let
   py = python312Packages;
   pname = "lx-anonymizer";
-  version = "1.1.2";
+  version = "1.1.4";
   tesseractWithLangs = tesseract.override {
     enableLanguages = [
       "deu"
@@ -62,12 +62,10 @@ let
 
   baseDeps = with py; [
     certifi
-    dateparser
     pydantic
     pydantic-settings
     rapidfuzz
     requests
-    tenacity
     types-requests
   ] ++ [
     gender-guesser
@@ -85,19 +83,18 @@ let
 
   llmDeps = with py; [
     py.ollama
-    tiktoken
   ];
 
   ocrDeps = with py; [
     pytesseract
     tesserocr
     torch
-    torchaudio
     torchvision
     transformers
   ];
 
   nluDeps = with py; [
+    click
     pyspellchecker
     spacy
   ];
@@ -115,7 +112,7 @@ py.buildPythonPackage {
   dontCheckRuntimeDeps = true;
   cargoDeps = rustPlatform.fetchCargoVendor {
     inherit pname version src;
-    hash = "sha256-3srOZAciN512kYJ9eQ1vzAQQu1GibxdpL3dlV6c5w3w=";
+    hash = "sha256-xaHFLrKyqSKkSqp+k3KDNhQ+wGioYyshoOnxr55JCvs=";
   };
 
   nativeBuildInputs = [
@@ -136,6 +133,7 @@ py.buildPythonPackage {
   pythonImportsCheck = [
     "lx_anonymizer"
     "lx_anonymizer.cli"
+    "lx_anonymizer._native"
     "lx_anonymizer.settings"
   ];
 

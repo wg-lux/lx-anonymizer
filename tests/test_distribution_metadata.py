@@ -17,6 +17,8 @@ ProjectTable = TypedDict(
 
 class MaturinTable(TypedDict):
     exclude: list[str]
+    include: list[str]
+    features: list[str]
 
 
 class ToolTable(TypedDict):
@@ -88,3 +90,73 @@ def test_report_v2_requires_candidate_shared_contract() -> None:
         if _dependency_name(value) == "lx-dtypes"
     )
     assert "0.5.3" not in dependency.specifier
+
+
+def test_maturin_ships_native_stub_and_builds_extension_module() -> None:
+    maturin = _pyproject()["tool"]["maturin"]
+    assert "lx_anonymizer/_lx_anonymizer_native.pyi" in maturin["include"]
+    # Only maturin enables extension-module, so cargo test and stub_gen can
+    # link libpython.
+    assert not list(Path("rust").rglob("pyproject.toml"))
+    assert maturin["features"] == ["extension-module"]
+    assert Path("lx_anonymizer/_lx_anonymizer_native.pyi").is_file()
+
+
+def test_model_hardware_and_training_extras_are_separate() -> None:
+    project = _pyproject()["project"]
+    extras = {
+        group: {_dependency_name(requirement) for requirement in requirements}
+        for group, requirements in project["optional-dependencies"].items()
+    }
+    assert {
+        "torch",
+        "torchvision",
+        "transformers",
+        "rapidocr",
+        "onnxruntime",
+    } <= extras["cpu"]
+    assert {
+        "torch",
+        "torchvision",
+        "transformers",
+        "rapidocr",
+        "onnxruntime-gpu",
+    } <= extras["gpu"]
+    assert "onnxruntime" not in extras["gpu"]
+    assert "onnxruntime-gpu" not in extras["cpu"]
+    assert {"ultralytics", "onnx"} <= extras["training"]
+
+
+class CargoDependency(TypedDict):
+    optional: bool
+
+
+CargoBinary = TypedDict("CargoBinary", {"name": str, "required-features": list[str]})
+
+
+class CargoManifest(TypedDict):
+    dependencies: dict[str, CargoDependency]
+    features: dict[str, list[str]]
+    bin: list[CargoBinary]
+
+
+def test_native_stub_generator_is_a_separate_cargo_feature() -> None:
+    cargo = cast(CargoManifest, tomllib.loads(Path("Cargo.toml").read_text()))
+    assert cargo["dependencies"]["pyo3-stub-gen"]["optional"] is True
+    assert cargo["features"]["stub-gen"] == ["dep:pyo3-stub-gen"]
+    assert any(
+        binary["name"] == "stub_gen" and binary["required-features"] == ["stub-gen"]
+        for binary in cargo["bin"]
+    )
+
+
+def test_native_extension_has_one_python_import_site() -> None:
+    imports = [
+        path
+        for path in Path("lx_anonymizer").rglob("*.py")
+        if "_lx_anonymizer_native" in (source := path.read_text())
+        for node in ast.walk(ast.parse(source))
+        if isinstance(node, (ast.Import, ast.ImportFrom))
+        and "_lx_anonymizer_native" in ast.unparse(node)
+    ]
+    assert imports == [Path("lx_anonymizer/_native.py")]

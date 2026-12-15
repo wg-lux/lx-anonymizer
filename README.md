@@ -36,7 +36,7 @@ LX Anonymizer will return a sensitive meta compliant dict when running either of
 
 ## Requirements
 - Python 3.12+
-- Linux or macOS (Windows support is experimental)
+- Linux or macOS
 - NVIDIA GPU recommended for real-time video anonymization (CUDA 12.x). CPU-only processing works but is slower.
 - spaCy `de_core_news_sm` 3.8.0 for German NER is bundled with source and wheel
   installations; no separate model install is needed.
@@ -66,27 +66,41 @@ flake outputs. You do not need to commit or publish local `result` or
 pip install lx-anonymizer
 ```
 
-The base package installs the public API, CLI, PDF/image processing, detector
-training, spaCy-based metadata extraction, and PyTesseract fallback OCR. Install
-extras only when you need the corresponding hardware or development feature set:
-```bash
-pip install "lx-anonymizer[dev]"      # local development tooling
-pip install "lx-anonymizer[cpu]"      # CPU PyTorch wheel selection
-pip install "lx-anonymizer[gpu]"      # CUDA PyTorch wheel selection
-```
+The base package includes report, frame, image, and DICOM processing with
+Tesseract OCR and the bundled spaCy model. Install extras for the workloads
+that use them.
+
+| Extra | Workload |
+| --- | --- |
+| `dev` | Type checking, linting, tests and local Zig builds |
+| `cpu`, `gpu` | RapidOCR and PyTorch OCR models on the selected hardware |
+| `training` | Train a PHI detector with Ultralytics and export ONNX |
+| `legacy` | Flair NER and CRAFT detection with Hezar |
+
+For example, use `pip install "lx-anonymizer[cpu]"` for the CPU model stack.
+Exhaustive video OCR requires the RapidOCR backend from `cpu` or `gpu`.
+The `cpu` and `gpu` extras are mutually exclusive in uv. They select one ONNX
+runtime and route `torch` and `torchvision` to the corresponding wheel index.
 
 ### From source
+
 ```bash
 git clone https://github.com/wg-lux/lx-anonymizer.git
 cd lx-anonymizer
-uv sync --extra dev --extra cpu  # development + CPU PyTorch stack
-uv sync --extra gpu  # CUDA 12.8 PyTorch-dependent features
+uv sync --extra dev
+source .venv/bin/activate
+uvx maturin develop --uv --locked
 ```
 
-The `cpu` and `gpu` extras are mutually exclusive in uv. The CPU extra routes
-`torch`, `torchaudio`, and `torchvision` to PyTorch's CPU wheel index; the GPU
-extra routes them to PyTorch's CUDA 12.8 wheel index and adds
-`onnxruntime-gpu`.
+When upgrading an existing virtual environment that had both OpenCV wheels,
+run `uv sync --extra dev --reinstall-package opencv-python-headless` once to
+restore the shared `cv2` files after removing the GUI wheel.
+
+Add `--extra cpu` or `--extra gpu` to the sync command for model execution.
+On a disconnected development machine, populate the Cargo cache with
+`cargo fetch --locked` while online, then use `maturin develop --offline --locked`.
+Build from a checkout containing the workspace member manifests alongside their
+Rust sources.
 
 ### Nix development shell
 ```bash
@@ -99,50 +113,31 @@ This loads GPU, OCR, and tooling dependencies declared in `devenv.nix`.
 
 ### Python package
 
-PyPI releases now use a split artifact strategy:
+The root `pyproject.toml` and `Cargo.toml` define one Maturin project.
+Every wheel ships the required `lx_anonymizer._lx_anonymizer_native` extension
+and its generated type stub. Python code imports it through `lx_anonymizer._native`.
+Installing a matching wheel requires no Rust toolchain.
 
-- platform wheels are built in GitHub Actions with `maturin` and include the Rust extension
-- the source distribution is still built from `pyproject.toml` with `python -m build --sdist`
+Source installs require Rust and Cargo. The source distribution includes the
+locked workspace, PyO3 bindings in `rust/lx-anonymizer-native/src` and domain
+crates in `rust/crates`. See the [binding guide](rust/README.md).
 
-For a local source-package sanity check:
-
-```bash
-uv build --sdist
-uv run python scripts/audit_distribution.py dist/*.tar.gz
-```
-
-If you build the local wheel on a non-manylinux host (for example Nix), pass the
-desired compatibility target explicitly:
+To check both artifacts locally from the repository root:
 
 ```bash
-make pypi-wheel PYPI_COMPATIBILITY=manylinux_2_34
+artifacts=$(mktemp -d)
+uv build --out-dir "$artifacts"
+python scripts/audit_distribution.py "$artifacts"/*.whl "$artifacts"/*.tar.gz
 ```
 
-CI uses `maturin --manylinux auto` via `PyO3/maturin-action` to produce the
-published Linux wheels.
-
-The published Python package is the complete baseline install path. Only
-hardware-specific PyTorch wheel selection and development/build tools remain in
-extras; type stubs and test tools stay outside the runtime dependency set.
-
-### Native extension
-
-The repository also contains an optional Rust extension used for local and Nix
-packaging. The Python code loads it opportunistically through
-`lx_anonymizer._native` and falls back to pure Python implementations when the
-native module is unavailable or only partially implemented.
-
-PyPI wheels built by CI now include this extension. Pure-Python fallback still
-exists for environments that install from source without a compiled native
-module.
-
-Local prebuilt extension files, generated reports, study data, and cache files
-are excluded from PyPI artifacts. CI audits each wheel and sdist before upload.
+For a local Linux build with Zig on Nix, use `uv sync --extra dev` and
+`uv run --extra dev make pypi-wheel PYPI_COMPATIBILITY=manylinux_2_34`.
+CI uses a manylinux build image for published Linux wheels.
 
 ### Nix packages
 
-The flake exports multiple package variants, including the base CLI package and
-a native-enabled package:
+The base CLI package includes the extension. The flake retains
+`lx-anonymizer-with-native` as an alias:
 
 ```bash
 nix build .#lx-anonymizer
@@ -163,17 +158,16 @@ They are build outputs, not repository contents, and should remain uncommitted.
 
 ### Release workflow
 
-The intended release path is now:
+The [release workflow](.github/workflows/publish.yml) builds wheels for Linux
+x86-64 and ARM64, Intel and Apple Silicon macOS, and one source distribution.
+The wheels use the CPython 3.12 stable ABI. Each platform installs its wheel
+and checks the native extension and bundled German named-entity model.
 
-1. Push a branch and let CI build wheels and the sdist.
-2. Verify the wheel smoke tests pass on Linux and macOS.
-3. Run a TestPyPI publication from the release workflow if this is the first native-wheel release.
-4. Tag `vX.Y.Z` to trigger the production publish workflow.
-
-The release workflow publishes:
-
-- native wheels built with `maturin`
-- an sdist built with `python -m build --sdist`
+Dispatch the workflow with the version field blank for a build-only run.
+Push a `vX.Y.Z` tag matching `pyproject.toml` to publish the complete set.
+A dispatch with a version bumps and tags the selected branch, then builds
+and publishes that commit in the same run. Configure PyPI Trusted Publishing
+for `publish.yml` and the `pypi` environment.
 
 ## Configuration
 

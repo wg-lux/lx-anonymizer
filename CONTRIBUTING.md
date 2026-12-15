@@ -34,7 +34,7 @@ If a proposal falls outside these boundaries, consider opening a discussion firs
    git clone https://github.com/wg-lux/lx-anonymizer.git
    cd lx-anonymizer
    uv sync --extra dev --extra cpu
-   # optional: direnv allow && nix develop for GPU tooling
+   # optional: direnv allow && nix prototype for GPU tooling
    ```
 2. **Install extras**
    - CPU-focused development: `uv sync --extra dev --extra cpu`
@@ -45,7 +45,9 @@ If a proposal falls outside these boundaries, consider opening a discussion firs
    ```
    The script installs `uv` if needed, runs `uv sync --extra dev --extra cpu`, then runs strict Pyright before linting or the CPU-friendly test suite. Pass extra pytest arguments as desired, e.g. `./scripts/run_checks.sh -k anonymizer`.
    GPU/LLM tests are behind markers (`-m gpu`, `-m llm`) to keep defaults lightweight.
-4. **Keep commits focused**
+4. **Branch from `prototype`** and open pull requests against `prototype`, as
+   described in the [branching strategy](BRANCHING.md).
+5. **Keep commits focused**
    - Separate concerns (docs vs code changes) to simplify review.
    - Reference issue numbers in commit messages when relevant.
 

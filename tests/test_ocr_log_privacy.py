@@ -69,15 +69,18 @@ def test_ensemble_backend_failures_do_not_log_document_payload(
     assert all(record.exc_info is None for record in caplog.records)
 
 
+@pytest.mark.parametrize("error_type", [OSError, Image.DecompressionBombError])
 def test_donut_image_open_failure_does_not_log_source_path(
-    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    error_type: type[Exception],
 ) -> None:
     from lx_anonymizer.ocr import ocr_donut
 
     sentinel = "/private/PRIVATE_PATIENT_913.pdf"
 
     def fail(*_args: object, **_kwargs: object) -> Image.Image:
-        raise OSError(sentinel)
+        raise error_type(sentinel)
 
     monkeypatch.setattr(Image, "open", fail)
     with caplog.at_level(logging.DEBUG, logger=ocr_donut.logger.name):

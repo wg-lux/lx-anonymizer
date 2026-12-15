@@ -3,8 +3,10 @@ from __future__ import annotations
 import hashlib
 import logging
 import os
-from collections.abc import Mapping, Sequence
+from collections.abc import Generator, Mapping, Sequence
+from contextlib import contextmanager
 from pathlib import Path
+from threading import Lock
 from typing import Protocol, cast
 
 import pdfplumber
@@ -22,8 +24,9 @@ from lx_dtypes.models.meta.ReportMeta import (
 )
 from PIL import Image
 
+from lx_anonymizer._native import native
 from lx_anonymizer.anonymization import text_anonymizer
-from lx_anonymizer.report_contracts import ProviderUnavailableError
+from lx_anonymizer.report_contracts import ProviderUnavailableError, ReportContractError
 from lx_anonymizer.model_loading import ModelCleanupError
 from lx_anonymizer.image_processing.pdf_operations import convert_pdf_to_images
 from lx_anonymizer.ner.spacy_extractor import (
@@ -35,8 +38,6 @@ from lx_anonymizer.ner.spacy_extractor import (
 from lx_anonymizer.ner.spacy_ner_fallback import extract_patient_info_from_text
 from lx_anonymizer.ocr.ocr import tesseract_full_image_ocr
 from lx_anonymizer.regex_patterns import (
-    EXAMINATION_LINE_RE,
-    EXAMINER_LINE_RE,
     PATIENT_LINE_RE,
 )
 from lx_anonymizer.region_processing.box_operations import OcrResult
@@ -101,7 +102,7 @@ class ReportReaderExtractionMixin:
     locale: str
     employee_first_names: Sequence[str] | None
     employee_last_names: Sequence[str] | None
-    sensitive_meta: SensitiveMeta
+    _report_run_lock: Lock
     patient_extractor: _PatientExtractor
     examiner_extractor: _ExaminerExtractor
     examination_extractor: _ExaminationExtractor
@@ -110,6 +111,19 @@ class ReportReaderExtractionMixin:
     anonymizer: _Anonymizer
     llm_available: bool
     llm_extractor: LLMExtractorProtocol | None
+
+    @property
+    def sensitive_meta(self) -> SensitiveMeta:
+        raise NotImplementedError
+
+    @contextmanager
+    def _own_report_reader(self) -> Generator[None]:
+        if not self._report_run_lock.acquire(blocking=False):
+            raise ReportContractError("ReportReader is already processing a report")
+        try:
+            yield
+        finally:
+            self._report_run_lock.release()
 
     def read_pdf(self, pdf_path: str | os.PathLike[str] | Path | None) -> str:
         """Read pdf file using pdfplumber and return the raw text content."""
@@ -229,17 +243,22 @@ class ReportReaderExtractionMixin:
         self, lines: list[str], report_meta: Mapping[str, object]
     ) -> dict[str, object]:
         meta = dict(report_meta)
+        marker = self.flags.endoscope_info_line
         for line in lines:
-            meta = self._merge_line_examiner_meta(line, meta)
-            meta = self._merge_line_examination_meta(line, meta)
-            meta = self._merge_line_endoscope_meta(line, meta)
+            _, examiner, examination, endoscope = native.classify_report_line(
+                line, marker
+            )
+            if examiner:
+                meta = self._merge_line_examiner_meta(line, meta)
+            if examination:
+                meta = self._merge_line_examination_meta(line, meta)
+            if endoscope:
+                meta = self._merge_line_endoscope_meta(line, meta)
         return meta
 
     def _merge_line_examiner_meta(
         self, line: str, report_meta: Mapping[str, object]
     ) -> dict[str, object]:
-        if not EXAMINER_LINE_RE.search(line):
-            return dict(report_meta)
         examiner_info = self.examiner_extractor.extract_examiner_info(line)
         if not examiner_info:
             return dict(report_meta)
@@ -257,8 +276,6 @@ class ReportReaderExtractionMixin:
     def _merge_line_examination_meta(
         self, line: str, report_meta: Mapping[str, object]
     ) -> dict[str, object]:
-        if not EXAMINATION_LINE_RE.search(line):
-            return dict(report_meta)
         examination_info = self.examination_extractor.extract_examination_info(line)
         if not examination_info or not examination_info.get("examination_date"):
             return dict(report_meta)
@@ -287,9 +304,6 @@ class ReportReaderExtractionMixin:
     def _merge_line_endoscope_meta(
         self, line: str, report_meta: Mapping[str, object]
     ) -> dict[str, object]:
-        marker = str(self.flags.endoscope_info_line).strip().lower()
-        if not marker or marker not in line.lower():
-            return dict(report_meta)
         endoscope_info = self.endoscope_extractor.extract_endoscope_info(line)
         if not endoscope_info:
             return dict(report_meta)
@@ -419,14 +433,15 @@ class ReportReaderExtractionMixin:
             crop_sensitive_regions=crop_sensitive_regions,
             anonymization_output_dir=anonymization_output_dir,
         )
-        process_request = request.process_request()
-        process_result = self._process_report_request(process_request)
-        original_text = process_result.text
-        anonymized_text = process_result.anonymized_text
-        report_meta = process_result.report_meta
-        cropped_regions_info, anonymized_pdf_path, report_meta = (
-            self._apply_cropping_to_report_meta(request, report_meta)
-        )
+        with self._own_report_reader():
+            process_request = request.process_request()
+            process_result = self._process_report_request(process_request)
+            original_text = process_result.text
+            anonymized_text = process_result.anonymized_text
+            report_meta = process_result.report_meta
+            cropped_regions_info, anonymized_pdf_path, report_meta = (
+                self._apply_cropping_to_report_meta(request, report_meta)
+            )
 
         report_meta = self._validated_report_meta(report_meta)
         return (

@@ -22,12 +22,12 @@ entrypoints:
   purpose: Packaged spaCy resources
 dependencies:
   internal:
+  - rust
   - lx_anonymizer/sensitive_meta_interface.py
   - lx_anonymizer/resources/spacy
   external:
   - spaCy
   - lx-dtypes
-  - dateparser
 submodules: []
 contracts:
 - name: MODEL_CALLS_AND_DECISIONS

@@ -6,6 +6,7 @@ summary: Apply text redaction, image masks, blur and detector-driven video maski
   caller-selected resources and expose masking evidence.
 responsibilities:
 - Image anonymization orchestration
+- Map rendered PDF regions to unrotated page coordinates; detect text without plaintext page files.
 - Typed mask application
 - Detector-based video masking
 boundaries:
@@ -35,4 +36,4 @@ contracts:
   doc: ../../docs/VIDEO_IMPORT_CONCURRENCY_CONTRACT.md
 tests:
   directory: ../../tests
-  command: uv run pytest -q tests/test_masking_crop.py tests/test_detector_video_masking.py
+  command: uv run pytest -q tests/test_anonymizer.py tests/test_masking_crop.py tests/test_detector_video_masking.py

@@ -16,7 +16,6 @@ from lx_anonymizer.frame_cleaner.sticker_detection import (
 )
 from lx_anonymizer.ner.frame_metadata_extractor import FrameMetadataExtractor
 from lx_anonymizer.runtime_types import ImageArray
-from lx_anonymizer.sensitive_meta_interface import SensitiveMeta
 from lx_anonymizer.utils.roi_normalization import NormalizedRoi
 
 ROI: NormalizedRoi = {"x": 20, "y": 20, "width": 100, "height": 100}
@@ -156,7 +155,6 @@ def _cleaner_stub() -> FrameCleaner:
     cleaner = FrameCleaner.__new__(FrameCleaner)
     cleaner.frame_ocr = MagicMock()
     cleaner.frame_metadata_extractor = FrameMetadataExtractor()
-    cleaner.sensitive_meta = SensitiveMeta()
     cleaner.sampling_profile = FrameCleanerSamplingProfile(
         max_frames_to_sample=3,
         high_quality_ocr=False,
@@ -165,11 +163,7 @@ def _cleaner_stub() -> FrameCleaner:
     )
     cleaner.use_llm = False
     cleaner.enriched_extractor = None
-    cleaner.frame_collection = []
-    cleaner.frame_observations = []
-    cleaner.ocr_text_collection = []
-    cleaner.frame_sticker_pixels = []
-    cleaner._model_failure_requires_mask = False  # pyright: ignore[reportPrivateUsage]
+    cleaner._reset_run_state()  # pyright: ignore[reportPrivateUsage]
     cleaner._run_lock = threading.Lock()  # pyright: ignore[reportPrivateUsage]
     return cleaner
 

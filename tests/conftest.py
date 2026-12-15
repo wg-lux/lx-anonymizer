@@ -1,6 +1,23 @@
 # tests/conftest.py
+import os
+
 import pytest
 from unittest.mock import patch
+
+# Git hooks export repository-scoped variables (pre-commit sets an absolute
+# GIT_INDEX_FILE inside worktrees). Tests that run `git` in temporary
+# repositories must not inherit them, or `git add` rewrites the caller's index.
+_GIT_REPOSITORY_ENV_VARS = (
+    "GIT_DIR",
+    "GIT_WORK_TREE",
+    "GIT_INDEX_FILE",
+    "GIT_OBJECT_DIRECTORY",
+    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+    "GIT_COMMON_DIR",
+    "GIT_PREFIX",
+)
+for _name in _GIT_REPOSITORY_ENV_VARS:
+    os.environ.pop(_name, None)
 
 
 @pytest.fixture(autouse=True)

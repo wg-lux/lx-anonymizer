@@ -1,0 +1,16 @@
+[package]
+name = "lx-video"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+nix = { version = "0.31", default-features = false, features = ["fs"] }
+num-rational = { version = "0.4", default-features = false, features = ["std"] }
+rustix = { version = "1", features = ["fs", "process", "event", "std"] }
+serde_json = "1"
+tempfile = "3"
+thiserror = "2"
+
+[lints]
+workspace = true

@@ -22,6 +22,9 @@ entrypoints:
 - name: PipelineManager
   file: pipeline_manager.py
   purpose: Processing strand orchestration
+- name: Atomic text output
+  file: _atomic.py
+  purpose: Stage complete local text files for DICOM and detector training
 - name: DICOM export
   file: dicom_anonymization.py
   purpose: DICOM anonymization interface
@@ -90,14 +93,12 @@ tests:
 files:
 - path: image_processing
   purpose: Image and PDF adapters
-- path: image_reassembly
-  purpose: PDF reconstruction
 - path: nlp
-  purpose: Text ranking and fuzzy coupling
+  purpose: Fuzzy coupling; fuzzy_match_snippet is a facade over native Jaro-Winkler
 - path: pseudonymization
   purpose: Name replacement
 - path: region_processing
-  purpose: Bounding-box operations
+  purpose: Bounding-box operations and expand_roi; native facades except fill_boxes and make_box_from_name
 - path: metrics
   purpose: Utility metrics
 - path: setup
@@ -109,7 +110,7 @@ files:
 - path: devices
   purpose: Device JSON profiles
 - path: names_dict
-  purpose: Name dictionaries
+  purpose: Name dictionary data files
 - path: utils
   purpose: ROI normalization
 - path: model_loading.py
@@ -118,3 +119,7 @@ files:
   purpose: Linux subreaper and private subprocess relay for daemon-compatible model isolation
 - path: config.py
   purpose: Typed configuration
+- path: _native.py
+  purpose: Typed import site and capability gate for the required native extension
+- path: _lx_anonymizer_native.pyi
+  purpose: Generated stub for the native extension (cargo run --bin stub_gen); shipped in the wheel

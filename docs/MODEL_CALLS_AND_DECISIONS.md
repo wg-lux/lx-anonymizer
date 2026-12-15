@@ -516,7 +516,7 @@ workflows:
 
 | Component | Current status |
 | --- | --- |
-| `BestFrameText` / `EnhancedBestFrameText` | Neither is instantiated or called by `FrameCleaner.clean_video()`. Best-frame selection there is confidence, then text length. |
+| `BestFrameText` / `EnhancedBestFrameText` | Removed (unused). `FrameCleaner.clean_video()` never instantiated or called them. Best-frame selection there is confidence, then text length. |
 | CRAFT | Implemented in `text_detection/craft_text_detection.py` and imported by general OCR utilities, but not called from either primary entrypoint path described above. |
 | MiniCPM | `FrameCleaner` stores its constructor flags only; no MiniCPM load or inference follows. |
 | EAST in frame analysis | Not called by `FrameCleaner`; the `east_ocr` frame observation tag is added whenever OCR text exists, regardless of the actual RapidOCR/tesserocr/pytesseract backend (`frame_cleaner.py:936-953`). |

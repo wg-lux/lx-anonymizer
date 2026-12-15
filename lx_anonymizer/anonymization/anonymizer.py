@@ -1,8 +1,6 @@
 from __future__ import annotations
 
-import inspect
-import tempfile
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any, Optional, Protocol, cast
 
@@ -35,9 +33,15 @@ class _PdfRect(Protocol):
 
     def __and__(self, other: _PdfRect, /) -> _PdfRect: ...
 
+    def __mul__(self, other: object, /) -> _PdfRect: ...
+
 
 class _PdfPage(Protocol):
     rect: _PdfRect
+    derotation_matrix: object
+    rotation: int
+
+    def set_rotation(self, rotation: int) -> None: ...
 
     def add_redact_annot(
         self,
@@ -84,35 +88,13 @@ def _east_text_detection_on_pil_image(
     width: int,
     height: int,
 ) -> tuple[list[Box], str]:
-    """
-    Temporary adapter for east_text_detection(), which currently expects str | Path.
-    """
-    with tempfile.NamedTemporaryFile(suffix=".png", delete=False) as tmp:
-        tmp_path = Path(tmp.name)
-
-    try:
-        image.save(tmp_path)
-        if "east_path" not in inspect.signature(east_text_detection).parameters:
-            legacy_detector = cast(
-                Callable[
-                    [Path, float, int, int],
-                    tuple[list[Box], str],
-                ],
-                east_text_detection,
-            )
-            return legacy_detector(tmp_path, min_confidence, width, height)
-        return east_text_detection(
-            tmp_path,
-            east_path=None,
-            min_confidence=min_confidence,
-            width=width,
-            height=height,
-        )
-    finally:
-        try:
-            tmp_path.unlink(missing_ok=True)
-        except OSError:
-            logger.debug("redaction_temporary_image_cleanup_failed")
+    """Detect directly in memory; unredacted pages never enter temporary storage."""
+    return east_text_detection(
+        image,
+        min_confidence=min_confidence,
+        width=width,
+        height=height,
+    )
 
 
 def _clamp_box(
@@ -167,9 +149,9 @@ def _pil_to_pdf_rect(
     scale_y = page_height / image_height
 
     pdf_x1 = x1 * scale_x
-    pdf_y1 = page_height - (y2 * scale_y)
+    pdf_y1 = y1 * scale_y
     pdf_x2 = x2 * scale_x
-    pdf_y2 = page_height - (y1 * scale_y)
+    pdf_y2 = y2 * scale_y
 
     rect = cast(
         _PdfRect,
@@ -356,12 +338,23 @@ class Anonymizer:
                     logger.debug("redaction_empty_pdf_region")
                     continue
 
-                page.add_redact_annot(rect, fill=(0.0, 0.0, 0.0))
+                # Rendered pixels follow page rotation; annotations require the
+                # unrotated, crop-relative PyMuPDF page coordinates.
+                page.add_redact_annot(
+                    rect * page.derotation_matrix, fill=(0.0, 0.0, 0.0)
+                )
                 added += 1
 
             if added:
-                # This permanently removes content within the redaction areas.
-                page.apply_redactions()
+                # PyMuPDF inserts the replacement fill using unrotated page
+                # geometry. Normalize temporarily so cropped rotated pages get
+                # the fill at the same location as the removed content.
+                rotation = page.rotation
+                page.set_rotation(0)
+                try:
+                    page.apply_redactions()
+                finally:
+                    page.set_rotation(rotation)
 
     def create_anonymized_pdf(
         self,

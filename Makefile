@@ -1,34 +1,25 @@
-YTHON_BIN ?= python
 MATURIN_BIN ?= maturin
-TWINE_BIN ?= twine
 PYTHON_BIN ?= python
-
 PYPI_DIST_DIR ?= dist
-PYPI_MANIFEST_PATH ?= Cargo.toml
-PYPI_INTERPRETER ?=
 # Local Nix/Zig builds link against the host glibc. Release wheels are built
 # in CI with a manylinux container and can use the stricter manylinux target.
 PYPI_COMPATIBILITY ?= manylinux_2_34
+ZIG_PLATFORM ?= $(shell rustc -vV | sed -n 's/^host: //p')
 
 pypi-wheel:
-	@echo "Building Rust Backend Extension and Main Django Wheel with Zig/Manylinux..."
+	@echo "Building the lx-anonymizer wheel with its native extension..."
 	@mkdir -p $(PYPI_DIST_DIR)
 	# Unset the Nix-specific platform override to let Maturin/Zig do their job
-	unset _PYTHON_HOST_PLATFORM; \
-	$(MATURIN_BIN) build --release \
+	unset _PYTHON_HOST_PLATFORM CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER; \
+	$(MATURIN_BIN) build --release --locked \
 		--zig \
+		--target $(ZIG_PLATFORM) \
 		--compatibility $(PYPI_COMPATIBILITY) \
 		--out $(PYPI_DIST_DIR)
 
 pypi-sdist:
 	@mkdir -p $(PYPI_DIST_DIR)
-	@set -e; \
-	args="--out $(PYPI_DIST_DIR)"; \
-	if [ -n "$(PYPI_MATURIN_ARGS)" ]; then \
-		args="$$args $(PYPI_MATURIN_ARGS)"; \
-	fi; \
-	echo "$(MATURIN_BIN) sdist $$args"; \
-	$(MATURIN_BIN) sdist $$args
+	$(MATURIN_BIN) sdist --out $(PYPI_DIST_DIR) $(PYPI_MATURIN_ARGS)
 
 pypi-clean:
 	@rm -rf $(PYPI_DIST_DIR) build *.egg-info
