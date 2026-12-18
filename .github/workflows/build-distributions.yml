@@ -88,6 +88,11 @@ jobs:
           python scripts/audit_distribution.py "$source_dir"/wheels/*.whl
       - name: Verify installed wheel and bundled model
         run: |
+          # Intel macOS lacks newer PyMuPDF wheels. Avoid compiling each
+          # incompatible source release during pip metadata resolution.
+          if [[ "$RUNNER_OS" == macOS && "$RUNNER_ARCH" == X64 ]]; then
+            export PIP_ONLY_BINARY=pymupdf
+          fi
           python -m venv "$RUNNER_TEMP/wheel-smoke"
           smoke_python="$RUNNER_TEMP/wheel-smoke/bin/python"
           "$smoke_python" -m pip install dist/*.whl

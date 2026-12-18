@@ -10,19 +10,23 @@ on:
         description: "Release version to bump and publish. Leave blank to build without publishing."
         required: false
         type: string
+      retry_commit:
+        description: "Retry an unpublished version from main using its existing tag and full commit SHA."
+        required: false
+        type: string
 
 permissions:
   contents: read
 
 jobs:
   prepare-release:
-    name: Bump versions and tag release
+    name: Prepare release commit
     if: github.event_name == 'workflow_dispatch' && inputs.version != ''
     runs-on: ubuntu-latest
     permissions:
       contents: write
     outputs:
-      release-commit: ${{ steps.tag.outputs.commit }}
+      release-commit: ${{ steps.retry.outputs.commit || steps.tag.outputs.commit }}
 
     steps:
       - name: Check out the repository
@@ -50,7 +54,22 @@ jobs:
           print(f"Validated release version: {version}")
           PY
 
+      - name: Verify existing release tag for retry
+        id: retry
+        if: inputs.retry_commit != ''
+        env:
+          RELEASE_VERSION: ${{ inputs.version }}
+          EXPECTED_COMMIT: ${{ inputs.retry_commit }}
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REF" == refs/heads/main ]]
+          commit=$(git rev-parse --verify "refs/tags/v${RELEASE_VERSION}^{commit}")
+          [[ "$commit" == "$EXPECTED_COMMIT" ]]
+          git merge-base --is-ancestor "$commit" "$GITHUB_SHA"
+          echo "commit=$commit" >> "$GITHUB_OUTPUT"
+
       - name: Ensure release tag does not already exist
+        if: inputs.retry_commit == ''
         env:
           RELEASE_VERSION: ${{ inputs.version }}
         run: |
@@ -61,6 +80,7 @@ jobs:
           fi
 
       - name: Bump version in release files
+        if: inputs.retry_commit == ''
         env:
           RELEASE_VERSION: ${{ inputs.version }}
         run: |
@@ -94,6 +114,7 @@ jobs:
 
       - name: Commit and push version bump
         id: tag
+        if: inputs.retry_commit == ''
         env:
           RELEASE_VERSION: ${{ inputs.version }}
         run: |
@@ -112,7 +133,7 @@ jobs:
 
   build-wheels:
     needs: prepare-release
-    if: ${{ !cancelled() && (needs.prepare-release.result == 'success' || needs.prepare-release.result == 'skipped') }}
+    if: ${{ !cancelled() && (needs.prepare-release.result == 'skipped' || (needs.prepare-release.result == 'success' && needs.prepare-release.outputs.release-commit != '')) }}
     uses: ./.github/workflows/build-distributions.yml
     with:
       ref: ${{ needs.prepare-release.outputs.release-commit || github.sha }}
