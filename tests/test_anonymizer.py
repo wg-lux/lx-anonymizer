@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from pathlib import Path
-from typing import cast
+from typing import Protocol, cast
 from unittest.mock import patch
 
 import fitz  # type: ignore[import-untyped, reportMissingTypeStubs]  # PyMuPDF
@@ -350,6 +350,22 @@ def test_create_anonymized_pdf_from_rois_removes_text_in_redacted_region(
     assert "Patient:" not in text
 
 
+class _PdfStreams(Protocol):
+    def xref_length(self) -> int: ...
+    def xref_stream(self, xref: int) -> bytes | None: ...
+
+
+def _contains_identifier_stream(path: Path) -> bool:
+    # insert_text writes the synthetic identifier as a hex-encoded PDF string.
+    marker = b"REMOVE_IDENTIFIER".hex().encode("ascii")
+    with fitz.open(path) as document:
+        doc = cast(_PdfStreams, document)
+        return any(
+            marker in (doc.xref_stream(i) or b"").lower()
+            for i in range(1, doc.xref_length())
+        )
+
+
 @pytest.mark.parametrize("rotation", [0, 90, 180, 270])
 @pytest.mark.parametrize("crop", [False, True])
 @pytest.mark.parametrize("target_y", [50, 250])
@@ -378,9 +394,11 @@ def test_pdf_redaction_matches_rendered_coordinates(
     doc.save(source)  # pyright: ignore[reportUnknownMemberType]
     doc.close()
     original = source.read_bytes()
+    assert _contains_identifier_stream(source)
 
     anonymizer.create_anonymized_pdf_from_rois(str(source), {0: [roi]}, str(output))
 
+    assert not _contains_identifier_stream(output)
     with fitz.open(output) as result:
         assert result[0].rotation == rotation  # pyright: ignore[reportUnknownMemberType]
         text = cast(str, result[0].get_text())  # pyright: ignore[reportUnknownMemberType]

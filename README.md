@@ -169,6 +169,12 @@ A dispatch with a version bumps and tags the selected branch, then builds
 and publishes that commit in the same run. Configure PyPI Trusted Publishing
 for `publish.yml` and the `pypi` environment.
 
+If a tagged build failed before publication, confirm that the original run
+has stopped and the version is absent from PyPI. Dispatch Release from
+`main` with the same version and the full tagged commit SHA in
+`retry_commit`. The workflow checks the tag against that SHA and the history
+of `main`, then rebuilds and tests every distribution without moving the tag.
+
 ## Configuration
 
 Settings are loaded from environment variables and an optional `.env` file. See
