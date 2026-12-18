@@ -61,7 +61,7 @@ class _PdfPage(Protocol):
 class _PdfDocument(Protocol):
     def __getitem__(self, index: int) -> _PdfPage: ...
 
-    def save(self, filename: str) -> None: ...
+    def save(self, filename: str, *, garbage: int) -> None: ...
 
     def close(self) -> None: ...
 
@@ -356,6 +356,21 @@ class Anonymizer:
                 finally:
                     page.set_rotation(rotation)
 
+    def _save_redacted_pdf(
+        self,
+        pdf_path: str,
+        output_path: str,
+        images: list[Image.Image],
+        rois_per_page: dict[int, list[Box]],
+    ) -> None:
+        doc = cast(_PdfDocument, pymupdf.open(pdf_path))
+        try:
+            self._apply_pdf_redactions(doc, images, rois_per_page)
+            # Discard unreachable streams that still contain pre-redaction text.
+            doc.save(output_path, garbage=1)
+        finally:
+            doc.close()
+
     def create_anonymized_pdf(
         self,
         pdf_path: str,
@@ -392,12 +407,7 @@ class Anonymizer:
                 detector_sources=["east_ocr", "phi_detector"],
             ).model_dump()
 
-            doc = cast(_PdfDocument, pymupdf.open(pdf_path))
-            try:
-                self._apply_pdf_redactions(doc, images, rois_per_page)
-                doc.save(output_path)
-            finally:
-                doc.close()
+            self._save_redacted_pdf(pdf_path, output_path, images, rois_per_page)
 
             logger.info("redaction_pdf_saved")
             return output_path
@@ -451,12 +461,7 @@ class Anonymizer:
 
             images = convert_pdf_to_images(pdf_path)
 
-            doc = cast(_PdfDocument, pymupdf.open(pdf_path))
-            try:
-                self._apply_pdf_redactions(doc, images, rois_per_page)
-                doc.save(output_path)
-            finally:
-                doc.close()
+            self._save_redacted_pdf(pdf_path, output_path, images, rois_per_page)
 
             logger.info("redaction_pdf_saved")
             return output_path

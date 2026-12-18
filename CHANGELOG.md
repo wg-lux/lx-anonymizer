@@ -33,6 +33,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) 
   or unrepresentable source time base is logged and leaves the timescale to the
   muxer, so frame removal never fails on it.
 
+## [1.1.7] - 2026-12-18
+### Fixed
+- Redacted PDFs no longer retain the original page content, including patient
+  identifiers, in unreachable streams of the saved file.
+
+### Changed
+- Require `lx-dtypes>=0.9.3` for examinations with interventions.
+
 ## [0.9.0.4] - 2026-03-11
 ### Added
 - Packaged console entry point `lx-anonymizer`
