@@ -2,8 +2,8 @@ name: CI
 
 on:
   push:
+    # Not main: the daily promotion moves main to commits already tested here.
     branches:
-      - main
       - prototype
   pull_request:
 
