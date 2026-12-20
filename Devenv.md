@@ -8,7 +8,7 @@ The repository uses [devenv](https://devenv.sh/) for two related jobs:
 - creating a development shell with Python, Rust, OCR, ffmpeg, and Ollama tooling
 - exposing build outputs that other flakes can consume
 
-The important part is the `outputs` block in [devenv.nix](/home/admin/lx-anonymizer/devenv.nix).
+The important part is the `outputs` block in [devenv.nix](devenv.nix).
 When the caller provides `pyproject-nix`, devenv can export package-like outputs
 instead of only a shell.
 
@@ -76,9 +76,9 @@ The combined native-enabled package is the `app` output.
 
 This repo currently contains both:
 
-- [devenv.nix](/home/admin/lx-anonymizer/devenv.nix): defines the development shell and
+- [devenv.nix](devenv.nix): defines the development shell and
   optional devenv outputs
-- [flake.nix](/home/admin/lx-anonymizer/flake.nix): defines standalone flake packages like
+- [flake.nix](flake.nix): defines standalone flake packages like
   `lx-anonymizer`, `lx-anonymizer-with-native`, `lx-anonymizer-ocr`, and `lx-anonymizer-full`
 
 Use them like this:
