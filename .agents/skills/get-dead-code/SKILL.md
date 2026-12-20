@@ -40,6 +40,13 @@ and link or remove the duplicate as part of the same reviewed cohort.
 
 ## Run the existing Python guard
 
+> [!NOTE]
+> This repository has no `quality:dead-code` task, `quality/dead_code_baseline.yml`
+> or `scripts/check_dead_code.py` yet; the guard exists only in endoreg-db.
+> Until it is ported, run `uvx vulture lx_anonymizer tests --min-confidence 80`, report
+> the missing guard as a coverage gap, and skip the guard command below and in
+> "Verify changes".
+
 Use the repository's reviewed configuration as the primary Python scan:
 
 ```bash
