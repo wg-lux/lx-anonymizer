@@ -1,9 +1,9 @@
+import json
 import subprocess
 import sys
 from pathlib import Path
 
 import pytest
-import yaml
 
 from scripts.lint_structure import discover, validate
 
@@ -60,8 +60,11 @@ def write_manifest(root: Path, directory: str = ".", /, **overrides: object) -> 
         "custom_owner": {"name": "Preserved owner"},
     }
     data.update(overrides)
+    # JSON is valid YAML and round-trips through the validator's
+    # yaml.safe_load. yaml.safe_dump is avoided because types-PyYAML
+    # references _typeshed.FloatInt, which pyright's bundled typeshed lacks.
     (root / directory / "structure.yml").write_text(
-        yaml.safe_dump(data), encoding="utf-8"
+        json.dumps(data, indent=2), encoding="utf-8"
     )
 
 
