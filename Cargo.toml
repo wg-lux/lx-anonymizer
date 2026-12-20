@@ -42,7 +42,7 @@ lx-dicom-text = { path = "rust/crates/lx-dicom-text" }
 pyo3 = { version = "0.22", features = ["abi3-py312", "multiple-pymethods"] }
 numpy = "0.22"
 # Typed .pyi generation (see rust/README.md)
-pyo3-stub-gen = { version = "0.6", default-features = false, optional = true }
+pyo3-stub-gen = { version = "0.8", default-features = false, optional = true }
 
 [lints]
 workspace = true
