@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 
-use hmac::{Hmac, Mac};
+use hmac::{Hmac, KeyInit, Mac};
 use sha2::Sha256;
 
 use crate::error::DicomError;
@@ -246,6 +246,45 @@ mod tests {
         assert_eq!(reg.date_shift_days("PID-1")?, -604);
         assert_eq!(reg.patient_id("PID-1")?, reg.patient_id("PID-1")?);
         assert_eq!(reg.mappings(MappingKind::Patient).len(), 1);
+        Ok(())
+    }
+
+    fn hex(bytes: &[u8]) -> String {
+        bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+    }
+
+    #[test]
+    fn hmac_sha256_known_answer_rfc4231_case_2() -> Result<(), DicomError> {
+        // RFC 4231 section 4.3 (test case 2). Pins the HMAC-SHA256 primitive
+        // across hmac/sha2/digest upgrades: a changed output would break
+        // historical patient linkage.
+        let mut mac = HmacSha256::new_from_slice(b"Jefe").map_err(|_| DicomError::Hmac)?;
+        mac.update(b"what do ya want for nothing?");
+        let tag: [u8; 32] = mac.finalize().into_bytes().into();
+        assert_eq!(
+            hex(&tag),
+            "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn full_digest_known_answer() -> Result<(), DicomError> {
+        // Full 32-byte tags for `namespace:value`, computed with Python
+        // hmac/hashlib and with hmac 0.12.1 / sha2 0.10.9 before the upgrade.
+        let reg = registry()?;
+        assert_eq!(
+            hex(&reg.digest("patient", "PID-1")?),
+            "bdaa9dbc7cd771687d48c1eff05d493e0fbe088ef2f4f89ad005e61650fdfdcd"
+        );
+        assert_eq!(
+            hex(&reg.digest("uid", "1.2.3")?),
+            "b5545b90c72207df622a05cb016e754ba50cfabdcd98bb0a1e80ab5bb95ba099"
+        );
+        assert_eq!(
+            hex(&reg.digest("date-shift", "PID-1")?),
+            "7ace3511129ad3387b2e215721cd3795a51a71c2f0d2a25131315fb3ecd7f5e4"
+        );
         Ok(())
     }
 

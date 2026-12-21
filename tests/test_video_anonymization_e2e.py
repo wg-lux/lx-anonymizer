@@ -12,6 +12,7 @@ from unittest.mock import MagicMock, patch
 
 import cv2
 import numpy as np
+import numpy.typing as npt
 import pytest
 from lx_dtypes.models.meta.VideoMeta import FrameProcessResult, VideoMeta
 
@@ -155,8 +156,11 @@ def test_all_models_unavailable_returns_configured_mask_silent_reprocessing_cand
             if not ok:
                 break
             assert isinstance(frame, np.ndarray)
-            assert float(frame[:, :35].max()) < 8
-            assert float(frame[25:95, 45:135].max()) > 30
+            # OpenCV decodes 8-bit BGR frames; isinstance alone leaves the
+            # dtype unknown to the numpy stubs.
+            pixels = cast(npt.NDArray[np.uint8], frame)
+            assert float(pixels[:, :35].max()) < 8
+            assert float(pixels[25:95, 45:135].max()) > 30
             frames += 1
     finally:
         capture.release()

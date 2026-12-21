@@ -256,7 +256,9 @@ mod tests {
     #[test]
     fn date_shift_is_deterministic() -> Result<(), TextError> {
         let shifted = shift_date_iso("2020-01-15", (-30, 30), "seed")?;
-        assert!(shifted.is_some());
+        // Known answer: sha256("seed2020-01-15") mod 61 == 50, offset +20
+        // (computed with Python hashlib and with sha2 0.10.9).
+        assert_eq!(shifted, NaiveDate::from_ymd_opt(2020, 2, 4));
         assert_eq!(shift_date_iso("2020-01-15", (-30, 30), "seed")?, shifted);
         assert_eq!(shift_date_iso("15.01.2020", (-30, 30), "seed")?, None);
         assert!(shift_date_iso("2020-01-15", (5, 1), "seed").is_err());
