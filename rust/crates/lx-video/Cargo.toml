@@ -5,7 +5,7 @@ edition = "2024"
 publish = false
 
 [dependencies]
-nix = { version = "0.31", default-features = false, features = ["fs"] }
+nix = { version = "0.32", default-features = false, features = ["fs"] }
 num-rational = { version = "0.4", default-features = false, features = ["std"] }
 rustix = { version = "1", features = ["fs", "process", "event", "std"] }
 serde_json = "1"
