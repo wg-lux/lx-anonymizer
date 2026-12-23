@@ -3,12 +3,11 @@ import time
 import uuid
 from collections.abc import Sequence
 from pathlib import Path
-from typing import Optional, cast
+from string import ascii_letters, digits
+from typing import Literal, Optional, cast
 
 import cv2
 import numpy as np
-
-# --- NEW IMPORTS FOR PIL ---
 from PIL import Image, ImageDraw, ImageFont
 
 from lx_anonymizer.runtime_types import Box as Box
@@ -23,22 +22,7 @@ RGBColor = tuple[int, int, int]
 FontSource = str | int
 PilFont = ImageFont.ImageFont | ImageFont.FreeTypeFont
 TextFormattingConfig = tuple[object, object, FontSource, float, int, str]
-DeviceConfig = tuple[
-    object,
-    object,
-    FontSource,
-    float,
-    int,
-    str,
-    int,
-    int,
-    int,
-    int,
-    int,
-    int,
-    int,
-    int,
-]
+DeviceConfig = tuple[*TextFormattingConfig, *Box, *Box]
 
 # Create or read temporary directory
 temp_dir, base_dir, csv_dir = create_temp_directory(Path.cwd())
@@ -151,31 +135,60 @@ def format_name(name: str, format_string: str) -> str:
     names = name.split()
     if len(names) < 2:
         return name
-    first_name = names[0]
-    last_name = " ".join(names[1:])
-    formatted_name = (
-        format_string.replace("first_name", first_name)
-        .replace("last_name", last_name)
-        .replace("\n", "\n")
+    return format_string.replace("first_name", names[0]).replace(
+        "last_name", " ".join(names[1:])
     )
-    return formatted_name
 
 
 def validate_coordinates(coords: object) -> None:
-    if not isinstance(coords, tuple):
-        logger.error("Invalid coordinates format. Expected a tuple of four elements.")
-        raise ValueError(
-            "Invalid coordinates format. Expected a tuple of four elements."
-        )
-    coord_tuple = cast(tuple[object, ...], coords)
-    if len(coord_tuple) != 4:
-        logger.error("Invalid coordinates format. Expected a tuple of four elements.")
-        raise ValueError(
-            "Invalid coordinates format. Expected a tuple of four elements."
-        )
-    if not all(isinstance(coord, int) and coord >= 0 for coord in coord_tuple):
-        logger.error("Coordinates must be non-negative integers.")
-        raise ValueError("Coordinates must be non-negative integers.")
+    if not isinstance(coords, tuple) or len(cast(tuple[object, ...], coords)) != 4:
+        message = "Invalid coordinates format. Expected a tuple of four elements."
+        logger.error(message)
+        raise ValueError(message)
+    if not all(
+        isinstance(coord, int) and coord >= 0
+        for coord in cast(tuple[object, ...], coords)
+    ):
+        message = "Coordinates must be non-negative integers."
+        logger.error(message)
+        raise ValueError(message)
+
+
+def _draw_name(
+    text: str,
+    font: FontSource | None,
+    font_scale: float,
+    font_color: RGBColor,
+    background_color: RGBColor,
+    first: Box,
+    last: Box,
+    line_spacing: int,
+    layout: Literal["stacked", "inline", "free"],
+) -> ImageArray:
+    validate_coordinates(first)
+    validate_coordinates(last)
+    # Device coordinates carry width and height, not opposite corners.
+    width = max(first[2], last[2])
+    if layout == "stacked":
+        size = (width + 20, first[3] + last[3] + line_spacing + 10)
+        x = 10
+    else:
+        size = (width + 10, max(first[3], last[3]) + 10)
+        x = 5
+
+    image = Image.new("RGB", size, color=background_color)
+    draw = ImageDraw.Draw(image)
+    pil_font = load_font(font, int(font_scale if font_scale > 2 else font_scale * 30))
+    names = text.split("\n", 2)
+    first_name = names[0]
+    last_name = names[1] if len(names) > 1 else ""
+    # Free text uses independent vertical positions for the two names.
+    first_y = first[3] if layout == "free" else x + first[3]
+    last_y = last[3] + line_spacing + (0 if layout == "free" else first_y)
+    draw.text((x, first_y), first_name, fill=font_color, font=pil_font)
+    if last_name:
+        draw.text((x, last_y), last_name, fill=font_color, font=pil_font)
+    return cast(ImageArray, np.array(image))
 
 
 def draw_text_with_line_break(
@@ -189,37 +202,17 @@ def draw_text_with_line_break(
     last_name_coords: Box,
     line_spacing: int = 20,
 ) -> ImageArray:
-    """
-    Reimplementation using Pillow. Returns a NumPy array (RGB).
-    """
-    validate_coordinates(first_name_coords)
-    validate_coordinates(last_name_coords)
-
-    # create the bounding area
-    padding = 10
-    total_height = first_name_coords[3] + last_name_coords[3] + line_spacing + padding
-    max_text_width = max(first_name_coords[2], last_name_coords[2])
-    total_width = max_text_width + 2 * padding
-
-    pil_img = Image.new("RGB", (total_width, total_height), color=background_color)
-    draw = ImageDraw.Draw(pil_img)
-
-    # We assume 'font_scale' is acting like a font size
-    pil_font = load_font(font, int(font_scale if font_scale > 2 else font_scale * 30))
-    names = text.split("\n")
-    first_name = names[0]
-    last_name = names[1] if len(names) > 1 else ""
-
-    first_name_x = padding
-    first_name_y = padding + first_name_coords[3]
-    last_name_x = padding
-    last_name_y = first_name_y + last_name_coords[3] + line_spacing
-
-    draw.text((first_name_x, first_name_y), first_name, fill=font_color, font=pil_font)
-    if last_name:
-        draw.text((last_name_x, last_name_y), last_name, fill=font_color, font=pil_font)
-
-    return cast(ImageArray, np.array(pil_img))  # RGB
+    return _draw_name(
+        text,
+        font,
+        font_scale,
+        font_color,
+        background_color,
+        first_name_coords,
+        last_name_coords,
+        line_spacing,
+        "stacked",
+    )
 
 
 def draw_text_without_line_break(
@@ -233,36 +226,17 @@ def draw_text_without_line_break(
     last_name_coords: Box,
     line_spacing: int,
 ) -> ImageArray:
-    """
-    Pillow version that draws single-line text in separate regions. Returns a NumPy array (RGB).
-    """
-    validate_coordinates(first_name_coords)
-    validate_coordinates(last_name_coords)
-
-    padding = 10
-    total_height = max(first_name_coords[3], last_name_coords[3]) + padding
-    max_text_width = max(first_name_coords[2], last_name_coords[2])
-    total_width = max_text_width + padding
-
-    pil_img = Image.new("RGB", (total_width, total_height), color=background_color)
-    draw = ImageDraw.Draw(pil_img)
-
-    pil_font = load_font(font, int(font_scale if font_scale > 2 else font_scale * 30))
-
-    names = text.split("\n")
-    first_name = names[0]
-    last_name = names[1] if len(names) > 1 else ""
-
-    first_name_x = padding // 2
-    first_name_y = padding // 2 + first_name_coords[3]
-    last_name_x = padding // 2
-    last_name_y = first_name_y + last_name_coords[3] + line_spacing
-
-    draw.text((first_name_x, first_name_y), first_name, fill=font_color, font=pil_font)
-    if last_name:
-        draw.text((last_name_x, last_name_y), last_name, fill=font_color, font=pil_font)
-
-    return cast(ImageArray, np.array(pil_img))  # RGB
+    return _draw_name(
+        text,
+        font,
+        font_scale,
+        font_color,
+        background_color,
+        first_name_coords,
+        last_name_coords,
+        line_spacing,
+        "inline",
+    )
 
 
 def draw_free_text(
@@ -276,35 +250,17 @@ def draw_free_text(
     last_name_coords: Box,
     line_spacing: int,
 ) -> ImageArray:
-    """
-    Another variant that returns a NumPy array. Uses Pillow for text.
-    """
-    validate_coordinates(first_name_coords)
-    validate_coordinates(last_name_coords)
-
-    padding = 10
-    total_height = max(first_name_coords[3], last_name_coords[3]) + padding
-    max_text_width = max(first_name_coords[2], last_name_coords[2])
-    total_width = max_text_width + padding
-
-    pil_img = Image.new("RGB", (total_width, total_height), color=background_color)
-    draw = ImageDraw.Draw(pil_img)
-    pil_font = load_font(font, int(font_scale if font_scale > 2 else font_scale * 30))
-
-    names = text.split("\n")
-    first_name = names[0]
-    last_name = names[1] if len(names) > 1 else ""
-
-    first_name_x = padding // 2
-    first_name_y = first_name_coords[3]
-    last_name_x = padding // 2
-    last_name_y = last_name_coords[3] + line_spacing
-
-    draw.text((first_name_x, first_name_y), first_name, fill=font_color, font=pil_font)
-    if last_name:
-        draw.text((last_name_x, last_name_y), last_name, fill=font_color, font=pil_font)
-
-    return cast(ImageArray, np.array(pil_img))  # RGB
+    return _draw_name(
+        text,
+        font,
+        font_scale,
+        font_color,
+        background_color,
+        first_name_coords,
+        last_name_coords,
+        line_spacing,
+        "free",
+    )
 
 
 def add_device_name_to_image(
@@ -329,43 +285,15 @@ def add_device_name_to_image(
             raise ValueError(f"No configuration found for device: {device}")
         device_config = cast(DeviceConfig, raw_device_config)
 
-        (
-            background_color_str,
-            font_color_str,
-            font_path_str,
-            font_scale_cfg,
-            _font_thickness_cfg,
-            text_formatting_cfg,
-            first_name_x,
-            first_name_y,
-            first_name_width,
-            first_name_height,
-            last_name_x,
-            last_name_y,
-            last_name_width,
-            last_name_height,
-        ) = device_config
-
-        background_color = _parse_rgb_color(background_color_str)
-        font_color = _parse_rgb_color(font_color_str)
-        font_scale = font_scale_cfg
-        font_thickness = 1  # forced for readability
-        text_formatting = text_formatting_cfg
-        if isinstance(font_path_str, str) and font_path_str:
-            font = font_path_str  # override
-
-        first_name_coords: Box = (
-            first_name_x,
-            first_name_y,
-            first_name_width,
-            first_name_height,
+        background, foreground, configured_font, font_scale, _, text_formatting = (
+            device_config[:6]
         )
-        last_name_coords: Box = (
-            last_name_x,
-            last_name_y,
-            last_name_width,
-            last_name_height,
-        )
+        background_color = _parse_rgb_color(background)
+        font_color = _parse_rgb_color(foreground)
+        if isinstance(configured_font, str) and configured_font:
+            font = configured_font
+        first_name_coords = device_config[6:10]
+        last_name_coords = device_config[10:]
     except (FileNotFoundError, KeyError, ValueError) as e:
         logger.error(
             f"Error reading device configuration: {e}. Using default parameters."
@@ -374,7 +302,6 @@ def add_device_name_to_image(
         font_color = (255, 255, 255)
         font = None
         font_scale = 1
-        font_thickness = 1
         text_formatting = "first_name last_name"
         first_name_coords = (50, 50, 200, 50)
         last_name_coords = (50, 110, 200, 50)
@@ -383,38 +310,23 @@ def add_device_name_to_image(
         font = "arial.ttf"  # fallback
 
     formatted_name = format_name(name, text_formatting or "first_name last_name")
-    if "\n" in formatted_name:
-        text_img = draw_text_with_line_break(
-            formatted_name,
-            font,
-            font_scale,
-            font_color,
-            font_thickness,
-            background_color,
-            first_name_coords,
-            last_name_coords,
-            line_spacing,
-        )
-    else:
-        text_img = draw_text_without_line_break(
-            formatted_name,
-            font,
-            font_scale,
-            font_color,
-            font_thickness,
-            background_color,
-            first_name_coords,
-            last_name_coords,
-            line_spacing,
-        )
-
-    unique_id = str(uuid.uuid4())[:8]
-    output_filename = f"{gender_par}_{int(time.time())}_{unique_id}.png"
-    output_image_path = Path(temp_dir) / output_filename
-
-    # text_img is NumPy RGB array; we can save with OpenCV or Pillow
-    cv2.imwrite(str(output_image_path), text_img[:, :, ::-1])  # flip RGB->BGR for cv2
-
+    render = (
+        draw_text_with_line_break
+        if "\n" in formatted_name
+        else draw_text_without_line_break
+    )
+    text_img = render(
+        formatted_name,
+        font,
+        font_scale,
+        font_color,
+        1,
+        background_color,
+        first_name_coords,
+        last_name_coords,
+        line_spacing,
+    )
+    output_image_path = _save_name_image(text_img, gender_par, short_id=True)
     logger.debug(
         f"Temporary name image from device config saved to {output_image_path}"
     )
@@ -463,71 +375,11 @@ def draw_text_to_fit(
 
 
 # Keep letter size table for consistency, even though we rely on Pillow
-LETTER_SIZE_TABLE = {
-    "a": (10, 20),
-    "b": (10, 20),
-    "c": (10, 20),
-    "d": (10, 20),
-    "e": (10, 20),
-    "f": (5, 20),
-    "g": (10, 20),
-    "h": (10, 20),
-    "i": (5, 20),
-    "j": (5, 20),
-    "k": (10, 20),
-    "l": (5, 20),
-    "m": (15, 20),
-    "n": (10, 20),
-    "o": (10, 20),
-    "p": (10, 20),
-    "q": (10, 20),
-    "r": (10, 20),
-    "s": (10, 20),
-    "t": (5, 20),
-    "u": (10, 20),
-    "v": (10, 20),
-    "w": (15, 20),
-    "x": (10, 20),
-    "y": (10, 20),
-    "z": (10, 20),
-    "A": (10, 20),
-    "B": (10, 20),
-    "C": (10, 20),
-    "D": (10, 20),
-    "E": (10, 20),
-    "F": (10, 20),
-    "G": (10, 20),
-    "H": (10, 20),
-    "I": (5, 20),
-    "J": (5, 20),
-    "K": (10, 20),
-    "L": (10, 20),
-    "M": (15, 20),
-    "N": (10, 20),
-    "O": (10, 20),
-    "P": (10, 20),
-    "Q": (10, 20),
-    "R": (10, 20),
-    "S": (10, 20),
-    "T": (10, 20),
-    "U": (10, 20),
-    "V": (10, 20),
-    "W": (15, 20),
-    "X": (10, 20),
-    "Y": (10, 20),
-    "Z": (10, 20),
-    " ": (5, 20),
-    "0": (10, 20),
-    "1": (5, 20),
-    "2": (10, 20),
-    "3": (10, 20),
-    "4": (10, 20),
-    "5": (10, 20),
-    "6": (10, 20),
-    "7": (10, 20),
-    "8": (10, 20),
-    "9": (10, 20),
+LETTER_SIZE_TABLE: dict[str, tuple[int, int]] = {
+    char: (10, 20) for char in ascii_letters + " " + digits
 }
+LETTER_SIZE_TABLE.update(dict.fromkeys("fijltIJ 1", (5, 20)))
+LETTER_SIZE_TABLE.update(dict.fromkeys("mwMW", (15, 20)))
 
 
 def calculate_text_size(
@@ -636,6 +488,15 @@ def hconcat_resize_min_with_spacing(
     return result_image
 
 
+def _save_name_image(image: ImageArray, gender: str, *, short_id: bool) -> Path:
+    unique_id = str(uuid.uuid4())
+    if short_id:
+        unique_id = unique_id[:8]
+    path = Path(temp_dir) / f"{gender}_{int(time.time())}_{unique_id}.png"
+    cv2.imwrite(str(path), image[:, :, ::-1])  # Pillow RGB to OpenCV BGR
+    return path
+
+
 def add_name_to_image(
     first_name: str,
     last_name: str,
@@ -688,39 +549,20 @@ def add_name_to_image(
     )
     fixed_spacing = 5
 
-    first_name_standardized = (
-        first_name_box[0],
-        first_name_box[1],
-        first_name_box[2],
-        first_name_box[1] + standard_height,
-    )
-    last_name_standardized = (
-        last_name_box[0],
-        last_name_box[1],
-        last_name_box[2],
-        last_name_box[1] + standard_height,
-    )
+    def render_name(text: str, box: Box) -> ImageArray:
+        x, y, right = box[:3]
+        image, _ = draw_text_to_fit(
+            text,
+            font,
+            (x, y, right, y + standard_height),
+            font_color,
+            font_thickness,
+            background_color,
+        )
+        return image
 
-    text_img_fn, _ = draw_text_to_fit(
-        first_name,
-        font,
-        first_name_standardized,
-        font_color,
-        font_thickness,
-        background_color,
-    )
-    text_img_ln, _ = draw_text_to_fit(
-        last_name,
-        font,
-        last_name_standardized,
-        font_color,
-        font_thickness,
-        background_color,
-    )
-
-    # Optionally override with draw_text_centered if you prefer
-    # text_img_fn = draw_text_centered(...)
-    # text_img_ln = draw_text_centered(...)
+    text_img_fn = render_name(first_name, first_name_box)
+    text_img_ln = render_name(last_name, last_name_box)
 
     total_width = text_img_fn.shape[1] + fixed_spacing + text_img_ln.shape[1]
     final_img = cast(
@@ -738,10 +580,7 @@ def add_name_to_image(
         text_img_ln, (text_img_ln.shape[1], standard_height)
     )
 
-    unique_id = str(uuid.uuid4())
-    output_filename = f"{gender_par}_{int(time.time())}_{unique_id}.png"
-    output_image_path = Path(temp_dir) / output_filename
-    cv2.imwrite(str(output_image_path), final_img[:, :, ::-1])  # flip to BGR
+    output_image_path = _save_name_image(final_img, gender_par, short_id=False)
     logger.debug(f"Name added to image. Image saved to {output_image_path}")
     logger.info(f"Image saved to {output_image_path}")
     return output_image_path
@@ -785,11 +624,6 @@ def add_full_name_to_image(
         bigger[:, : text_img.shape[1]] = text_img
         text_img = bigger
 
-    unique_id = str(uuid.uuid4())[:8]
-    output_filename = f"{gender_par}_{int(time.time())}_{unique_id}.png"
-    output_image_path = Path(temp_dir) / output_filename
-
-    cv2.imwrite(str(output_image_path), text_img[:, :, ::-1])  # flip RGB->BGR
+    output_image_path = _save_name_image(text_img, gender_par, short_id=True)
     logger.info(f"Image saved to {output_image_path}")
-
     return output_image_path

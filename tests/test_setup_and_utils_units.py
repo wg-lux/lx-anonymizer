@@ -1,16 +1,18 @@
 import json
 import math
-from pathlib import Path
+import random
 from collections.abc import Iterator
+from pathlib import Path
 
 import numpy as np
 import pytest
+from PIL import Image
 
-from lx_anonymizer.video_processing.media_process import video_attempt
 from lx_anonymizer._native import native
 from lx_anonymizer.region_processing import box_operations as box_ops
-from lx_anonymizer.setup import directory_setup
+from lx_anonymizer.setup import device_reader, directory_setup
 from lx_anonymizer.video_processing import video_utils
+from lx_anonymizer.video_processing.media_process import video_attempt
 
 _REAL_DETECT_VIDEO_FORMAT = video_utils.detect_video_format
 
@@ -74,6 +76,88 @@ def test_directory_helpers_create_and_reuse_paths(tmp_path: Path) -> None:
     assert directory_setup.create_results_directory(main_dir) == got_results
     assert directory_setup.create_model_directory(main_dir) == got_models
     assert directory_setup.create_blur_directory(main_dir) == blur_dir
+
+
+@pytest.mark.parametrize(
+    ("sizes", "scale"),
+    [
+        ({"font_size": 30, "font_scale": 4}, 4),
+        ({"font_scale": 4, "font_size": 30}, 1.5),
+    ],
+)
+def test_device_format_and_coordinates(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, sizes: dict[str, int], scale: float
+) -> None:
+    from lx_anonymizer.pseudonymization import names_adder
+
+    monkeypatch.setattr(names_adder, "temp_dir", tmp_path)
+    monkeypatch.setattr(device_reader, "base_dir", tmp_path)
+    (tmp_path / "devices").mkdir()
+    fields = {
+        **sizes,
+        "font_thickness": 4,
+        "background_color": "(1, 2, 3)",
+        "first_name_x": 7,
+        "text_formatting": "first_name\nlast_name",
+    }
+    (tmp_path / "devices/test.json").write_text(json.dumps({"fields": fields}))
+    assert device_reader.read_text_formatting("test")[3:5] == (scale, 4)
+    assert device_reader.read_device("/test")[3:7] == (
+        1.5,
+        2,
+        "first_name\nlast_name",
+        7,
+    )
+    output = names_adder.add_device_name_to_image(
+        "Synthetic Example", "neutral", "/test"
+    )
+    with Image.open(output) as image:
+        assert image.size == (120, 90)
+        assert image.getpixel((0, 0)) == (1, 2, 3)
+    assert device_reader.read_background_color("test") == (1, 2, 3)
+    assert device_reader.read_name_boxes("test", last_name_width=12) == (
+        (7, 0, 107, 20),
+        (100, 0, 112, 20),
+    )
+    assert device_reader.read_name_boxes("absent", parameter=True) == (None, None)
+    (tmp_path / "devices/test.json").write_text('{"fields":{"background_color":"bad"}}')
+    with pytest.raises(ValueError):
+        device_reader.read_device("/test")
+
+
+@pytest.mark.parametrize(
+    ("guess", "prefix"),
+    [("mostly_female", "female"), ("male", "male"), ("andy", "neutral")],
+)
+def test_name_replacement_outputs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, guess: str, prefix: str
+) -> None:
+    from lx_dtypes.models.contracts.text_anonymization import GenderGuess
+
+    from lx_anonymizer.pseudonymization import names_adder, names_generator
+
+    monkeypatch.setattr(names_adder, "temp_dir", tmp_path)
+
+    def detect(_: str) -> GenderGuess:
+        return GenderGuess(guess)
+
+    monkeypatch.setattr(names_generator, "random", random.Random(12))
+    monkeypatch.setattr(names_generator, "_normalize_gender_guess", detect)
+    monkeypatch.setattr(names_generator, f"{prefix}_first_names", ["Example"])
+    monkeypatch.setattr(names_generator, f"{prefix}_last_names", ["Synthetic"])
+    assert names_generator.get_random_full_name("test") == "Example Synthetic"
+    first, last = (2, 2, 52, 12), (55, 2, 110, 22)
+    mapping, detected = names_generator.gender_and_handle_separate_names(
+        ["test"], first, last, "source", "absent"
+    )
+    assert detected.value == guess
+    path = mapping["2,2,110,22", "source"]
+    assert path.parent == tmp_path and path.name.startswith(f"{prefix}_")
+    with Image.open(path) as image:
+        assert image.size == (110, 20) and image.mode == "RGB"
+        assert image.getpixel((52, 5)) == (255, 255, 255)
+    with pytest.raises(ValueError, match="at least one"):
+        names_generator.gender_and_handle_device_names([], first, "source")
 
 
 def test_can_use_stream_copy_decisions() -> None:

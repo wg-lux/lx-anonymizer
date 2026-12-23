@@ -1,22 +1,15 @@
 import json
+from collections.abc import Mapping
 from pathlib import Path
+from typing import cast
 
 import cv2
 
 from lx_anonymizer.region_processing.box_operations import make_box_from_device_list
+from lx_anonymizer.runtime_types import Box
 from lx_anonymizer.setup.custom_logger import get_logger
 
 logger = get_logger(__name__)
-
-
-"""
-Functions used for reading the device lists parameters.
-
-These functions will read the device list JSON files and return the parameters.
-If the device parameter is set when calling the main function, 
-the functions will use the device parameters.
-
-"""
 
 
 def parse_color(color_str: str) -> tuple[int, ...]:
@@ -39,97 +32,77 @@ FONT_MAP = {
 base_dir = Path(__file__).resolve().parent
 
 
-def read_device(device: str):
+_Fields = Mapping[str, object]
+_Color = str | tuple[int, ...]
+_Formatting = tuple[_Color, _Color, str | int, float, int, str]
+_Rect = tuple[int, int, int, int]  # x, y, width, height
+
+
+def _formatting(fields: _Fields, *, full_device: bool) -> _Formatting:
+    background: _Color = "(255, 255, 255)"
+    foreground: _Color = "(0, 0, 0)"
+    font: int | str = "FONT_HERSHEY_DUPLEX" if full_device else cv2.FONT_HERSHEY_SIMPLEX
+    scale = 2.0 if full_device else 1.0
+    thickness = 2
+    formatting = "first_name last_name"
+
+    # Preserve file order: the last of font_size and font_scale wins for text.
+    for key in fields:
+        if key == "background_color":
+            background = parse_color(cast(str, fields[key]))
+        elif key == "text_color":
+            foreground = parse_color(cast(str, fields[key]))
+        elif key == "font":
+            font_key = cast(str, fields[key])
+            if font_key not in FONT_MAP:
+                logger.debug(
+                    f"Warning: Font '{font_key}' not recognized. Using default font."
+                )
+            font = FONT_MAP.get(font_key, cv2.FONT_HERSHEY_SIMPLEX)
+        elif key == "font_size":
+            scale = cast(int, fields[key]) / 20
+        elif key == "text_formatting":
+            formatting = cast(str, fields[key])
+        elif not full_device and key == "font_scale":
+            scale = cast(float, fields[key])
+        elif not full_device and key == "font_thickness":
+            thickness = cast(int, fields[key])
+    return background, foreground, font, scale, thickness, formatting
+
+
+def _name_rectangles(
+    fields: _Fields, first: _Rect = (0, 0, 100, 20), last: _Rect = (100, 0, 100, 20)
+) -> tuple[_Rect, _Rect]:
+    # Match exact keys from iteration, even for malformed non-object profiles.
+    keys = tuple(fields)
+
+    def coordinate(key: str, default: int) -> int:
+        return cast(int, fields[key]) if key in keys else default
+
+    return (
+        (
+            coordinate("first_name_x", first[0]),
+            coordinate("first_name_y", first[1]),
+            coordinate("first_name_width", first[2]),
+            coordinate("first_name_height", first[3]),
+        ),
+        (
+            coordinate("last_name_x", last[0]),
+            coordinate("last_name_y", last[1]),
+            coordinate("last_name_width", last[2]),
+            coordinate("last_name_height", last[3]),
+        ),
+    )
+
+
+def read_device(device: str) -> tuple[*_Formatting, *_Rect, *_Rect]:
     logger.debug(f"reading device config for {device}")
-    device_file_path = Path(base_dir) / f"devices{device}.json"
-    with open(str(device_file_path)) as json_parameters:
-        data = json.load(json_parameters)
-
-        background_color: str | tuple[int, ...] = "(255, 255, 255)"
-        font_color: str | tuple[int, ...] = "(0, 0, 0)"
-        font: str | int = "FONT_HERSHEY_DUPLEX"
-        font_size = 40
-        font_scale = font_size / 20
-        font_thickness = 2
-        text_formatting = "first_name last_name"
-        first_name_x = 0
-        first_name_y = 0
-        first_name_width = 100
-        first_name_height = 20
-        last_name_x = 100
-        last_name_y = 0
-        last_name_width = 100
-        last_name_height = 20
-
-        keys_to_check = [
-            "background_color",
-            "text_color",
-            "font",
-            "font_size",
-            "text_formatting",
-            "first_name_x",
-            "first_name_y",
-            "first_name_width",
-            "first_name_height",
-            "last_name_x",
-            "last_name_y",
-            "last_name_width",
-            "last_name_height",
-        ]
-        for key in data["fields"]:
-            if key in keys_to_check:
-                if key == "background_color":
-                    background_color = parse_color(data["fields"][key])
-                elif key == "text_color":
-                    font_color = parse_color(data["fields"][key])
-                elif key == "font":
-                    font_key = data["fields"][key]
-                    if font_key in FONT_MAP:
-                        font = FONT_MAP[font_key]
-                    else:
-                        logger.debug(
-                            f"Warning: Font '{font_key}' not recognized. Using default font."
-                        )
-                        font = cv2.FONT_HERSHEY_SIMPLEX
-                elif key == "font_size":
-                    font_size = data["fields"][key]
-                    font_scale = font_size / 20
-                    font_thickness = 2
-                elif key == "text_formatting":
-                    text_formatting = data["fields"][key]
-                elif key == "first_name_x":
-                    first_name_x = data["fields"][key]
-                elif key == "first_name_y":
-                    first_name_y = data["fields"][key]
-                elif key == "first_name_width":
-                    first_name_width = data["fields"][key]
-                elif key == "first_name_height":
-                    first_name_height = data["fields"][key]
-                elif key == "last_name_x":
-                    last_name_x = data["fields"][key]
-                elif key == "last_name_y":
-                    last_name_y = data["fields"][key]
-                elif key == "last_name_width":
-                    last_name_width = data["fields"][key]
-                elif key == "last_name_height":
-                    last_name_height = data["fields"][key]
-
-        return (
-            background_color,
-            font_color,
-            font,
-            font_scale,
-            font_thickness,
-            text_formatting,
-            first_name_x,
-            first_name_y,
-            first_name_width,
-            first_name_height,
-            last_name_x,
-            last_name_y,
-            last_name_width,
-            last_name_height,
-        )
+    # Keep the legacy filename distinct from the per-field readers below.
+    with open(str(Path(base_dir) / f"devices{device}.json")) as stream:
+        fields: _Fields = json.load(stream)["fields"]
+        formatting = _formatting(fields, full_device=True)
+        first, last = _name_rectangles(fields)
+        return (*formatting, *first, *last)
 
 
 def read_name_boxes(
@@ -143,7 +116,7 @@ def read_name_boxes(
     last_name_width: int = 100,
     last_name_height: int = 20,
     parameter: bool = False,
-):
+) -> tuple[Box | None, Box | None]:
     logger.debug(f"reading device patient name config for {device}")
     if parameter:
         return None, None
@@ -152,129 +125,26 @@ def read_name_boxes(
 
     with open(str(device_file_path)) as json_parameters:
         logger.debug(f"device file path opened:{device_file_path}")
-        data = json.load(json_parameters)
-
-        keys_to_check = [
-            "first_name_x",
-            "first_name_y",
-            "first_name_width",
-            "first_name_height",
-            "last_name_x",
-            "last_name_y",
-            "last_name_width",
-            "last_name_height",
-        ]
-        for key in data["fields"]:
-            if key in keys_to_check:
-                if key == "first_name_x":
-                    first_name_x = data["fields"][key]
-                elif key == "first_name_y":
-                    first_name_y = data["fields"][key]
-                elif key == "first_name_width":
-                    first_name_width = data["fields"][key]
-                elif key == "first_name_height":
-                    first_name_height = data["fields"][key]
-                elif key == "last_name_x":
-                    last_name_x = data["fields"][key]
-                elif key == "last_name_y":
-                    last_name_y = data["fields"][key]
-                elif key == "last_name_width":
-                    last_name_width = data["fields"][key]
-                elif key == "last_name_height":
-                    last_name_height = data["fields"][key]
-
-        if (
-            first_name_x == 0
-            and first_name_y == 0
-            and first_name_width == 0
-            and first_name_height == 0
-            and last_name_x == 0
-            and last_name_y == 0
-            and last_name_width == 0
-            and last_name_height == 0
-        ):
-            first_name_box = None
-            last_name_box = None
-            parameter = True
-        else:
-            first_name_box = make_box_from_device_list(
-                first_name_x, first_name_y, first_name_width, first_name_height
-            )
-            last_name_box = make_box_from_device_list(
-                last_name_x, last_name_y, last_name_width, last_name_height
-            )
-        return first_name_box, last_name_box
+        first, last = _name_rectangles(
+            json.load(json_parameters)["fields"],
+            (first_name_x, first_name_y, first_name_width, first_name_height),
+            (last_name_x, last_name_y, last_name_width, last_name_height),
+        )
+        if first == last == (0, 0, 0, 0):
+            return None, None
+        return make_box_from_device_list(*first), make_box_from_device_list(*last)
 
 
-def read_background_color(device: str) -> str | tuple[int, ...]:
-    device_file_path = Path(base_dir) / f"devices/{device}.json"
+def read_background_color(device: str) -> _Color:
     logger.debug(f"reading device background color config for {device}")
-    with open(str(device_file_path)) as json_parameters:
-        data = json.load(json_parameters)
-
-        background_color: str | tuple[int, ...] = "(225, 225, 225)"
-
-        keys_to_check = ["background_color"]
-        for key in data["fields"]:
-            if key in keys_to_check:
-                if key == "background_color":
-                    background_color = parse_color(data["fields"][key])
-        return background_color
+    with open(str(Path(base_dir) / f"devices/{device}.json")) as stream:
+        fields: _Fields = json.load(stream)["fields"]
+        for key in fields:
+            if key == "background_color":
+                return parse_color(cast(str, fields[key]))
+        return "(225, 225, 225)"
 
 
-def read_text_formatting(device: str):
-    device_file_path = Path(base_dir) / f"devices/{device}.json"
-    with open(str(device_file_path)) as json_parameters:
-        data = json.load(json_parameters)
-
-        text_formatting: str = "first_name last_name"
-        background_color: str | tuple[int, ...] = (
-            "(255, 255, 255)"  # Default background color
-        )
-        font_color: str | tuple[int, ...] = "(0, 0, 0)"  # Default font color
-        font: int | str = cv2.FONT_HERSHEY_SIMPLEX  # Default font
-        font_size = 20
-        font_scale = font_size / 20
-        font_thickness = 2
-
-        keys_to_check = [
-            "text_formatting",
-            "background_color",
-            "text_color",
-            "font",
-            "font_size",
-            "font_thickness",
-            "font_scale",
-        ]
-        for key in data["fields"]:
-            if key in keys_to_check:
-                if key == "text_formatting":
-                    text_formatting = data["fields"][key]
-                if key == "background_color":
-                    background_color = parse_color(data["fields"][key])
-                if key == "text_color":
-                    font_color = parse_color(data["fields"][key])
-                if key == "font":
-                    font_key = data["fields"][key]
-                    if font_key in FONT_MAP:
-                        font = FONT_MAP[font_key]
-                    else:
-                        logger.debug(
-                            f"Warning: Font '{font_key}' not recognized. Using default font."
-                        )
-                        font = cv2.FONT_HERSHEY_SIMPLEX
-                if key == "font_size":
-                    font_size = data["fields"][key]
-                    font_scale = font_size / 20
-                if key == "font_thickness":
-                    font_thickness = data["fields"][key]
-                if key == "font_scale":
-                    font_scale = data["fields"][key]
-        return (
-            background_color,
-            font_color,
-            font,
-            font_scale,
-            font_thickness,
-            text_formatting,
-        )
+def read_text_formatting(device: str) -> _Formatting:
+    with open(str(Path(base_dir) / f"devices/{device}.json")) as stream:
+        return _formatting(json.load(stream)["fields"], full_device=False)
