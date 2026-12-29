@@ -162,6 +162,8 @@ The [release workflow](.github/workflows/publish.yml) builds wheels for Linux
 x86-64 and ARM64, Intel and Apple Silicon macOS, and one source distribution.
 The wheels use the CPython 3.12 stable ABI. Each platform installs its wheel
 and checks the native extension and bundled German named-entity model.
+CI runs the same builds on every change, except Apple Silicon macOS: GitHub often
+has no free runner for it. A release is not published without that wheel.
 
 Dispatch the workflow with the version field blank for a build-only run.
 Push a `vX.Y.Z` tag matching `pyproject.toml` to publish the complete set.

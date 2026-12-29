@@ -48,3 +48,6 @@ jobs:
     permissions:
       contents: read
     uses: ./.github/workflows/build-distributions.yml
+    with:
+      # Releases build it (publish.yml). Here a missing runner would only block the promotion.
+      macos-arm64: false
