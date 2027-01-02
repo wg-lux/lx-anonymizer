@@ -435,6 +435,8 @@ class FrameOCR:
             "Cls.ocr_version": OCRVersion.PPOCRV4,
             "Rec.engine_type": EngineType.ONNXRUNTIME,
             "Rec.lang_type": LangRec.LATIN,
+            # RapidOCR 3.9+ defaults to "small", which has no Latin PP-OCRv4 model.
+            "Rec.model_type": ModelType.MOBILE,
             "Rec.ocr_version": OCRVersion.PPOCRV4,
         }
 
