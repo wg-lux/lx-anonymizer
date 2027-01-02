@@ -353,6 +353,7 @@ def test_rapidocr_init_params_use_latin_script_models(
 
     assert params["Det.lang_type"].value == "en"
     assert params["Rec.lang_type"].value == "latin"
+    assert params["Rec.model_type"].value == "mobile"
     assert params["EngineConfig.onnxruntime.use_cuda"] is False
 
 

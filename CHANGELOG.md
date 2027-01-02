@@ -19,6 +19,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) 
 - Local release guidance to treat `python -m build --sdist` as sdist validation while CI produces wheels
 
 ### Fixed
+- RapidOCR 3.9 and later could not load a recognition model because the Latin model type was left
+  to a default that changed. It is now set explicitly.
 - Remove document content and raw dependency exception payloads from report
   diagnostics, including worker-captured streams and public failure tracebacks.
 - Frame removal no longer re-times retained frames (`setpts=N/FRAME_RATE/TB`,
